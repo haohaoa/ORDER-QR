@@ -81,8 +81,29 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
   const [category, setCategory] = useState('Tất cả');
   const [search, setSearch] = useState('');
 
-  // Cart & Drawers
-  const [cart, setCart] = useState<CartEntry[]>([]);
+  // Cart & Drawers (lưu tạm vào localStorage theo từng quán để thoát ra vào lại vẫn còn)
+  const cartStorageKey = `orderqr_cart_${storeSlug}`;
+  const [cart, setCart] = useState<CartEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(`orderqr_cart_${storeSlug}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      if (cart.length > 0) {
+        localStorage.setItem(cartStorageKey, JSON.stringify(cart));
+      } else {
+        localStorage.removeItem(cartStorageKey);
+      }
+    } catch {
+      // ignore storage quota / private mode
+    }
+  }, [cart, cartStorageKey]);
   const [cartOpen, setCartOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
 
@@ -384,6 +405,11 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
     // Hiển thị ngay đơn vừa đặt trong danh sách đơn của bàn (thông báo đẩy điện thoại được backend tự gửi)
     setTableOrders((prev) => [res.order, ...prev.filter((o) => o.id !== res.order.id)]);
     setCart([]);
+    try {
+      localStorage.removeItem(cartStorageKey);
+    } catch {
+      // ignore
+    }
     setOrderNote('');
     setCartOpen(false);
     setOrdersOpen(true);
@@ -769,45 +795,55 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
         )}
       </main>
 
-      {/* Floating Cart Bubble (kiểu bong bóng chat — gọn, nổi góc phải) */}
-      <div className="fixed right-4 bottom-[max(16px,env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-1.5">
-        {cartCount > 0 && (
-          <motion.span
-            key={`price-${cartTotal}`}
-            initial={{ opacity: 0, y: 6, scale: 0.9 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            className="pointer-events-none rounded-full bg-slate-900/95 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-400 shadow-lg border border-amber-400/20"
+      {/* Floating Cart Bubble (kiểu bong bóng chat — ẩn gọn khi mở, nảy lại khi đóng) */}
+      <AnimatePresence>
+        {!cartOpen && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.4 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.4 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+            className="fixed right-4 bottom-[max(16px,env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-1.5"
           >
-            {formatVnd(cartTotal)}
-          </motion.span>
+            {cartCount > 0 && (
+              <motion.span
+                key={`price-${cartTotal}`}
+                initial={{ opacity: 0, y: 6, scale: 0.9 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                className="pointer-events-none rounded-full bg-slate-900/95 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-400 shadow-lg border border-amber-400/20"
+              >
+                {formatVnd(cartTotal)}
+              </motion.span>
+            )}
+            <motion.button
+              ref={cartBubbleRef}
+              key={cartPulse}
+              initial={cartPulse > 0 ? { scale: 1 } : false}
+              animate={cartPulse > 0 ? { scale: [1, 1.24, 0.92, 1.06, 1] } : { scale: 1 }}
+              transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+              onClick={() => setCartOpen(true)}
+              aria-label={cartCount > 0 ? `Giỏ hàng (${cartCount} món)` : 'Giỏ hàng trống'}
+              title={cartCount > 0 ? `Xem giỏ hàng (${cartCount} món)` : 'Giỏ hàng trống'}
+              className={`relative flex h-14 w-14 sm:h-[60px] sm:w-[60px] items-center justify-center rounded-full shadow-[0_10px_30px_rgba(15,23,42,0.28)] transition-colors duration-200 cursor-pointer active:scale-95 ${
+                cartCount > 0
+                  ? 'bg-slate-900 text-amber-400 ring-2 ring-amber-400/50 hover:bg-slate-800'
+                  : 'bg-white text-slate-800 border border-slate-200/90 hover:bg-slate-50'
+              }`}
+            >
+              <ShoppingCart className="h-6 w-6 sm:h-6 sm:w-6" />
+              <span
+                className={`absolute -right-1 -top-1 flex h-6 min-w-[24px] items-center justify-center rounded-full px-1.5 text-[11px] font-extrabold shadow-md transition-colors ${
+                  cartCount > 0
+                    ? 'bg-amber-400 text-slate-950 ring-2 ring-white'
+                    : 'bg-slate-200 text-slate-600 ring-2 ring-white'
+                }`}
+              >
+                {cartCount}
+              </span>
+            </motion.button>
+          </motion.div>
         )}
-        <motion.button
-          ref={cartBubbleRef}
-          key={cartPulse}
-          initial={cartPulse > 0 ? { scale: 1 } : false}
-          animate={cartPulse > 0 ? { scale: [1, 1.24, 0.92, 1.06, 1] } : { scale: 1 }}
-          transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
-          onClick={() => setCartOpen(true)}
-          aria-label={cartCount > 0 ? `Giỏ hàng (${cartCount} món)` : 'Giỏ hàng trống'}
-          title={cartCount > 0 ? `Xem giỏ hàng (${cartCount} món)` : 'Giỏ hàng trống'}
-          className={`relative flex h-14 w-14 sm:h-[60px] sm:w-[60px] items-center justify-center rounded-full shadow-[0_10px_30px_rgba(15,23,42,0.28)] transition-colors duration-200 cursor-pointer active:scale-95 ${
-            cartCount > 0
-              ? 'bg-slate-900 text-amber-400 ring-2 ring-amber-400/50 hover:bg-slate-800'
-              : 'bg-white text-slate-800 border border-slate-200/90 hover:bg-slate-50'
-          }`}
-        >
-          <ShoppingCart className="h-6 w-6 sm:h-6 sm:w-6" />
-          <span
-            className={`absolute -right-1 -top-1 flex h-6 min-w-[24px] items-center justify-center rounded-full px-1.5 text-[11px] font-extrabold shadow-md transition-colors ${
-              cartCount > 0
-                ? 'bg-amber-400 text-slate-950 ring-2 ring-white'
-                : 'bg-slate-200 text-slate-600 ring-2 ring-white'
-            }`}
-          >
-            {cartCount}
-          </span>
-        </motion.button>
-      </div>
+      </AnimatePresence>
 
       {/* Hiệu ứng món thu nhỏ bay vào bóng bóng giỏ hàng */}
       <div className="pointer-events-none fixed inset-0 z-[70] overflow-hidden">
@@ -964,24 +1000,34 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
         )}
       </AnimatePresence>
 
-      {/* Cart Drawer (works both empty & full) */}
+      {/* Cart Pop-out Bubble Panel (hiệu ứng nảy mở/thu nhỏ kiểu Messenger) */}
       <AnimatePresence>
         {cartOpen && (
-          <div data-fm-modal="true" className="fixed inset-0 z-50 flex justify-end">
+          <div
+            data-fm-modal="true"
+            className="fixed inset-0 z-50 flex items-end justify-end p-2.5 pb-[max(14px,env(safe-area-inset-bottom))] sm:p-5"
+          >
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.16, ease: 'easeOut' }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
               onClick={() => setCartOpen(false)}
-              className="absolute inset-0 bg-slate-950/55"
+              className="absolute inset-0 bg-slate-950/50"
             />
             <motion.div
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="relative z-10 flex h-full w-full max-w-md flex-col bg-white shadow-2xl"
+              style={{ transformOrigin: 'calc(100% - 28px) calc(100% - 28px)' }}
+              initial={{ opacity: 0, scale: 0.14, y: 26, borderRadius: 48 }}
+              animate={{ opacity: 1, scale: 1, y: 0, borderRadius: 24 }}
+              exit={{
+                opacity: 0,
+                scale: 0.14,
+                y: 26,
+                borderRadius: 48,
+                transition: { duration: 0.2, ease: [0.4, 0, 1, 1] },
+              }}
+              transition={{ type: 'spring', stiffness: 400, damping: 27, mass: 0.82 }}
+              className="relative z-10 flex max-h-[82vh] h-[min(640px,82vh)] w-full max-w-md flex-col overflow-hidden bg-white shadow-[0_24px_64px_rgba(15,23,42,0.3)] border border-slate-200/80"
             >
               <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
                 <div>
