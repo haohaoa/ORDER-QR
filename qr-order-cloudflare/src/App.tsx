@@ -616,6 +616,7 @@ const MainApp: React.FC = () => {
               orders={orders}
               menu={menu}
               workflows={workflows}
+              settings={settings}
               onRefresh={() => loadTab('orders')}
               onOrderUpdated={patchOrderLocal}
               onOrdersBulkUpdate={patchOrdersManyLocal}

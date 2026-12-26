@@ -23,6 +23,8 @@ import { apiRequest } from '../../services/api';
 import type { MenuItem, Order, OrderItem, StoreSettings, TableItem, User, Workflow } from '../../types';
 import { buildVietQrUrl, canPerformStep, elapsedMinutes, formatDateTime, formatVnd, isLeanWorkflow, VN_BANKS } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
+import { PrintBillModal } from '../PrintBillModal';
+import type { PrintDocType, PrintReceiptPayload } from '../../utils/printReceipt';
 
 interface TablesTabProps {
   user: User;
@@ -75,6 +77,10 @@ export const TablesTab: React.FC<TablesTabProps> = ({
   const [bulkQrLoading, setBulkQrLoading] = useState(false);
   const [selectedTable, setSelectedTable] = useState<TableItem | null>(null);
   const [modalView, setModalView] = useState<ModalView>('detail');
+  const [printState, setPrintState] = useState<{
+    docType: PrintDocType;
+    data: Omit<PrintReceiptPayload, 'docType' | 'paperSize'>;
+  } | null>(null);
   const [editing, setEditing] = useState<Partial<TableItem> | null>(null);
 
   // Trả lại món ngay trên Hóa đơn điện tử (key = `${orderId}::${itemIdx}`) — tự trừ theo đúng đơn giá menu
@@ -1344,10 +1350,29 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                 {modalView === 'invoice' && (
                   <div className="flex gap-2">
                     <button
-                      onClick={() => window.print()}
+                      onClick={() => {
+                        if (!selectedTable) return;
+                        const mergedItems = selectedActiveOrders.flatMap((o) => o.items || []);
+                        const sub = mergedItems.reduce((s, it) => s + Number(it.unitPrice || 0) * Number(it.quantity || 1), 0);
+                        setPrintState({
+                          docType: 'invoice',
+                          data: {
+                            storeName: settings?.storeName || 'OrderQR',
+                            titleCode: selectedActiveOrders.map((o) => o.orderCode).join(', '),
+                            tableName: selectedTable.name,
+                            createdAt: selectedActiveOrders[0]?.createdAt,
+                            items: mergedItems,
+                            subtotal: sub,
+                            discount: Math.max(0, sub - finalPayable),
+                            total: finalPayable,
+                            vietQrUrl: bankConfigured ? vietQrUrl : undefined,
+                            printedBy: user.fullName,
+                          },
+                        });
+                      }}
                       className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
                     >
-                      <Printer className="h-4 w-4" /> In bill
+                      <Printer className="h-4 w-4" /> In bill / Phiếu
                     </button>
                     <button
                       onClick={() => setModalView('method')}
@@ -1698,6 +1723,13 @@ export const TablesTab: React.FC<TablesTabProps> = ({
           </form>
         </div>
       )}
+
+      <PrintBillModal
+        open={Boolean(printState)}
+        onClose={() => setPrintState(null)}
+        defaultDocType={printState?.docType || 'invoice'}
+        data={printState?.data || null}
+      />
     </div>
   );
 };

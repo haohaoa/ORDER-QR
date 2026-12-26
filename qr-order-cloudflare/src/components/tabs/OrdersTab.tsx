@@ -11,20 +11,24 @@ import {
   Minus,
   Pencil,
   Plus,
+  Printer,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
-import type { MenuItem, Order, OrderItem, User, Workflow } from '../../types';
-import { canPerformStep, elapsedMinutes, formatDateTime, formatNumberInput, formatVnd, getActiveWorkflowSteps, isLeanWorkflow, parseNumberInput } from '../../utils/format';
+import type { MenuItem, Order, OrderItem, StoreSettings, User, Workflow } from '../../types';
+import { buildVietQrUrl, canPerformStep, elapsedMinutes, formatDateTime, formatNumberInput, formatVnd, getActiveWorkflowSteps, isLeanWorkflow, parseNumberInput } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
+import { PrintBillModal } from '../PrintBillModal';
+import type { PrintDocType, PrintReceiptPayload } from '../../utils/printReceipt';
 
 interface OrdersTabProps {
   user: User;
   orders: Order[];
   menu: MenuItem[];
   workflows: Workflow[];
+  settings?: StoreSettings | null;
   onRefresh: () => void;
   onOrderUpdated?: (order: Order) => void;
   onOrdersBulkUpdate?: (updater: (prev: Order[]) => Order[]) => void;
@@ -35,12 +39,49 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   orders,
   menu,
   workflows,
+  settings,
   onRefresh,
   onOrderUpdated,
   onOrdersBulkUpdate,
 }) => {
   const { confirm, prompt, toast } = useDialog();
   const [filter, setFilter] = useState<string>('all');
+  const [printState, setPrintState] = useState<{
+    docType: PrintDocType;
+    data: Omit<PrintReceiptPayload, 'docType' | 'paperSize'>;
+  } | null>(null);
+
+  const openPrintForOrder = (order: Order, docType: PrintDocType) => {
+    const qrUrl =
+      settings?.bankCode && settings?.bankAccountNo
+        ? buildVietQrUrl({
+            bankCode: settings.bankCode,
+            bankAccountNo: settings.bankAccountNo,
+            bankAccountName: settings.bankAccountName,
+            amount: order.total,
+            memo: order.orderCode,
+          })
+        : '';
+    setPrintState({
+      docType,
+      data: {
+        storeName: settings?.storeName || 'OrderQR',
+        titleCode: order.orderCode,
+        tableName: order.tableName || 'Mang đi',
+        guestName: order.guestName,
+        createdAt: order.createdAt,
+        note: order.note,
+        items: order.items,
+        subtotal: order.subtotal,
+        discount: order.discount,
+        total: order.total,
+        paymentMethod: order.paymentMethod,
+        paymentStatus: order.paymentStatus,
+        vietQrUrl: qrUrl || undefined,
+        printedBy: user.fullName,
+      },
+    });
+  };
 
   // Edit Order Items modal
   const [editingOrder, setEditingOrder] = useState<{
@@ -516,6 +557,20 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                         <AlertTriangle className="h-3.5 w-3.5" /> Sự cố
                       </button>
                     )}
+                    <button
+                      onClick={() => openPrintForOrder(order, 'kitchen')}
+                      title="In phiếu bếp"
+                      className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5" /> Phiếu bếp
+                    </button>
+                    <button
+                      onClick={() => openPrintForOrder(order, 'invoice')}
+                      title="In hóa đơn khách"
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5" /> In bill
+                    </button>
                     {order.paymentStatus !== 'paid' && canPay && (
                       <button
                         onClick={() => setPayingOrder(order)}
@@ -718,9 +773,22 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                 <CreditCard className="h-4 w-4" /> Chuyển khoản
               </button>
             </div>
+            <button
+              onClick={() => openPrintForOrder(payingOrder, 'invoice')}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              <Printer className="h-4 w-4" /> In hóa đơn trước khi thu
+            </button>
           </div>
         </div>
       )}
+
+      <PrintBillModal
+        open={Boolean(printState)}
+        onClose={() => setPrintState(null)}
+        defaultDocType={printState?.docType || 'invoice'}
+        data={printState?.data || null}
+      />
     </div>
   );
 };
