@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import type { StoreItem } from '../types';
-import { formatNumber } from '../utils/format';
+import { formatNumber, getStorePlanMeta } from '../utils/format';
 
 interface SystemUsageData {
   today: string;
@@ -226,6 +226,7 @@ export const SuperDashboardView: React.FC<SuperDashboardViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {stores.map((st) => {
             const expired = Boolean(st.expiresAt && new Date(st.expiresAt).getTime() < Date.now());
+            const planMeta = getStorePlanMeta(st.plan, st.expiresAt);
             return (
               <div
                 key={st.id}
@@ -233,8 +234,13 @@ export const SuperDashboardView: React.FC<SuperDashboardViewProps> = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-extrabold text-slate-900">{st.name}</div>
-                    <div className="truncate text-[11px] text-slate-500">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm font-extrabold text-slate-900">{st.name}</span>
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${planMeta.badgeCls}`}>
+                        {planMeta.label}
+                      </span>
+                    </div>
+                    <div className="truncate text-[11px] text-slate-500 mt-0.5">
                       ?store={st.slug}
                       {st.ownerName ? ` • ${st.ownerName}` : ''}
                       {st.expiresAt ? ` • Hạn: ${new Date(st.expiresAt).toLocaleDateString('vi-VN')}` : ' • Vĩnh viễn'}

@@ -228,3 +228,22 @@ export function buildVietQrUrl(params: {
   const addInfo = encodeURIComponent(String(params.memo || '').trim().slice(0, 50));
   return `https://img.vietqr.io/image/${code}-${acc}-compact2.png?amount=${amt}&addInfo=${addInfo}&accountName=${name}`;
 }
+
+export const STORE_PLAN_OPTIONS = [
+  { id: 'trial_7d', label: 'Dùng thử 7 ngày', days: 7, badgeCls: 'bg-slate-100 text-slate-700 border-slate-200' },
+  { id: '1m', label: 'Gói 1 tháng', days: 30, badgeCls: 'bg-sky-50 text-sky-800 border-sky-200' },
+  { id: '3m', label: 'Gói 3 tháng', days: 90, badgeCls: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
+  { id: '6m', label: 'Gói 6 tháng', days: 180, badgeCls: 'bg-violet-50 text-violet-800 border-violet-200' },
+  { id: '1y', label: 'Gói 1 năm', days: 365, badgeCls: 'bg-amber-50 text-amber-800 border-amber-200' },
+  { id: '2y', label: 'Gói 2 năm', days: 730, badgeCls: 'bg-orange-50 text-orange-800 border-orange-200' },
+  { id: 'lifetime', label: 'Vĩnh viễn', days: 0, badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+] as const;
+
+export function getStorePlanMeta(plan?: string, expiresAt?: string): { label: string; badgeCls: string } {
+  const key = String(plan || '').toLowerCase();
+  const found = STORE_PLAN_OPTIONS.find((p) => p.id === key);
+  if (found) return { label: found.label, badgeCls: found.badgeCls };
+  if (!expiresAt) return { label: 'Vĩnh viễn', badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
+  if (key === 'free') return { label: 'Dùng thử (Free)', badgeCls: 'bg-slate-100 text-slate-700 border-slate-200' };
+  return { label: 'Gói Pro', badgeCls: 'bg-amber-50 text-amber-800 border-amber-200' };
+}

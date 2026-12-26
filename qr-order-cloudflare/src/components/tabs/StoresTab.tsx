@@ -4,6 +4,7 @@ import {
   CalendarPlus,
   Copy,
   Lock,
+  Pencil,
   Plus,
   RefreshCw,
   Store,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import type { StoreItem } from '../../types';
-import { formatNumber } from '../../utils/format';
+import { formatNumber, getStorePlanMeta, STORE_PLAN_OPTIONS } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
 
 interface StoresTabProps {
@@ -32,6 +33,7 @@ function toSlug(input: string): string {
 }
 
 function addDaysIso(baseIso: string | undefined, days: number): string {
+  if (days <= 0) return '';
   const base = baseIso && new Date(baseIso).getTime() > Date.now() ? new Date(baseIso) : new Date();
   base.setDate(base.getDate() + days);
   return base.toISOString();
@@ -50,8 +52,19 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
   const [ownerPhone, setOwnerPhone] = useState('');
   const [ownerUsername, setOwnerUsername] = useState('');
   const [ownerPassword, setOwnerPassword] = useState('');
-  const [plan, setPlan] = useState<'free' | 'pro'>('pro');
-  const [days, setDays] = useState<number>(30);
+  const [plan, setPlan] = useState<string>('1y');
+
+  // Form cập nhật quán đã tạo
+  const [editing, setEditing] = useState<{
+    id: string;
+    name: string;
+    slug: string;
+    ownerName: string;
+    ownerPhone: string;
+    plan: string;
+    expiresDate: string; // YYYY-MM-DD hoặc rỗng = vĩnh viễn
+    status: 'active' | 'locked';
+  } | null>(null);
 
   const loadStores = useCallback(async () => {
     setLoading(true);
@@ -68,25 +81,23 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const finalSlug = toSlug(slug || name);
-    const expiresAt = days > 0 ? addDaysIso('', days) : '';
-    const res = await apiRequest<{ store?: { id: string; slug: string; name: string; ownerUsername: string } }>(
-      'createStore',
-      {
-        name: name.trim(),
-        slug: finalSlug,
-        ownerName: ownerName.trim() || `Chủ ${name.trim()}`,
-        ownerPhone: ownerPhone.trim(),
-        ownerUsername: ownerUsername.trim().toLowerCase(),
-        ownerPassword: ownerPassword.trim() || '123456',
-        plan,
-        expiresAt,
-      }
-    );
+    const planMeta = STORE_PLAN_OPTIONS.find((p) => p.id === plan);
+    const expiresAt = planMeta && planMeta.days > 0 ? addDaysIso('', planMeta.days) : '';
+    const res = await apiRequest('createStore', {
+      name: name.trim(),
+      slug: finalSlug,
+      ownerName: ownerName.trim() || `Chủ ${name.trim()}`,
+      ownerPhone: ownerPhone.trim(),
+      ownerUsername: ownerUsername.trim().toLowerCase(),
+      ownerPassword: ownerPassword.trim() || '123456',
+      plan,
+      expiresAt,
+    });
     if (!res.ok) {
       toast(res.error || 'Không tạo được quán mới', 'error');
       return;
     }
-    toast(`Đã tạo quán "${name.trim()}" & tài khoản "${ownerUsername.trim()}"!`, 'success');
+    toast(`Đã tạo quán "${name.trim()}" (${planMeta?.label || plan})!`, 'success');
     setCreateOpen(false);
     setName('');
     setSlug('');
@@ -94,6 +105,50 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
     setOwnerPhone('');
     setOwnerUsername('');
     setOwnerPassword('');
+    setPlan('1y');
+    void loadStores();
+  };
+
+  const openEditStore = (st: StoreItem) => {
+    setEditing({
+      id: st.id,
+      name: st.name,
+      slug: st.slug,
+      ownerName: st.ownerName || '',
+      ownerPhone: st.ownerPhone || '',
+      plan: st.plan || (st.expiresAt ? '1y' : 'lifetime'),
+      expiresDate: st.expiresAt ? st.expiresAt.slice(0, 10) : '',
+      status: st.status === 'locked' ? 'locked' : 'active',
+    });
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    if (!editing.name.trim()) {
+      toast('Tên quán không được để trống.', 'warning');
+      return;
+    }
+    const expiresAt =
+      editing.plan === 'lifetime' || !editing.expiresDate
+        ? ''
+        : new Date(`${editing.expiresDate}T23:59:59.000Z`).toISOString();
+
+    const res = await apiRequest('updateStore', {
+      id: editing.id,
+      name: editing.name.trim(),
+      ownerName: editing.ownerName.trim(),
+      ownerPhone: editing.ownerPhone.trim(),
+      plan: editing.plan,
+      expiresAt,
+      status: editing.status,
+    });
+    if (!res.ok) {
+      toast(res.error || 'Không cập nhật được quán', 'error');
+      return;
+    }
+    toast(`Đã cập nhật quán "${editing.name.trim()}"!`, 'success');
+    setEditing(null);
     void loadStores();
   };
 
@@ -108,14 +163,14 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
     void loadStores();
   };
 
-  const handleRenew = async (st: StoreItem, addDays: number) => {
-    const nextExp = addDaysIso(st.expiresAt, addDays);
-    const res = await apiRequest('updateStore', { id: st.id, status: 'active', expiresAt: nextExp });
+  const handleRenewPlan = async (st: StoreItem, planId: string, days: number, label: string) => {
+    const nextExp = days <= 0 ? '' : addDaysIso(st.expiresAt, days);
+    const res = await apiRequest('updateStore', { id: st.id, status: 'active', plan: planId, expiresAt: nextExp });
     if (!res.ok) {
       toast(res.error || 'Không gia hạn được quán', 'error');
       return;
     }
-    toast(`Đã gia hạn "${st.name}" thêm ${addDays} ngày!`, 'success');
+    toast(`Đã cập nhật "${st.name}" sang ${label}!`, 'success');
     void loadStores();
   };
 
@@ -203,6 +258,7 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
           const isCurrent = (activeStoreId || 'store_default') === st.id;
           const isExpired = Boolean(st.expiresAt && new Date(st.expiresAt).getTime() < Date.now());
           const isDefault = st.id === 'store_default';
+          const planMeta = getStorePlanMeta(st.plan, st.expiresAt);
           return (
             <div
               key={st.id}
@@ -249,6 +305,19 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
                 </span>
               </div>
 
+              {/* Badge gói dịch vụ & hạn dùng RÕ RÀNG */}
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-extrabold ${planMeta.badgeCls}`}>
+                  {planMeta.label}
+                </span>
+                <span className="text-slate-600">
+                  Hạn dùng:{' '}
+                  <b className={isExpired ? 'text-rose-600' : 'text-slate-900'}>
+                    {st.expiresAt ? new Date(st.expiresAt).toLocaleDateString('vi-VN') : 'Không giới hạn (Vĩnh viễn)'}
+                  </b>
+                </span>
+              </div>
+
               <div className="grid grid-cols-4 gap-2 text-center">
                 {[
                   { label: 'Nhân viên', val: st.counts?.users || 0 },
@@ -263,17 +332,18 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
                 ))}
               </div>
 
-              <div className="text-[11px] text-slate-500">
-                Gói: <b className="uppercase text-slate-800">{st.plan}</b> • Hạn dùng:{' '}
-                <b>{st.expiresAt ? new Date(st.expiresAt).toLocaleDateString('vi-VN') : 'Vĩnh viễn'}</b>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100">
+              <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
                 <button
                   onClick={() => onEnterStore(st)}
                   className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-600 cursor-pointer"
                 >
                   Quản lý quán <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => openEditStore(st)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Sửa
                 </button>
                 <button
                   onClick={() => void copyGuestLink(st)}
@@ -284,20 +354,20 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
                 {!isDefault && (
                   <>
                     <button
-                      onClick={() => void handleRenew(st, 30)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                      onClick={() => void handleRenewPlan(st, '6m', 180, 'Gói 6 tháng')}
+                      className="inline-flex items-center gap-1 rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-bold text-violet-800 hover:bg-violet-100 cursor-pointer"
                     >
-                      <CalendarPlus className="h-3.5 w-3.5" /> +30 ngày
+                      <CalendarPlus className="h-3.5 w-3.5" /> +6 tháng
                     </button>
                     <button
-                      onClick={() => void handleRenew(st, 365)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100 cursor-pointer"
+                      onClick={() => void handleRenewPlan(st, '1y', 365, 'Gói 1 năm')}
+                      className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
                     >
                       +1 năm
                     </button>
                     <button
                       onClick={() => void handleToggleLock(st)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
                     >
                       {st.status === 'active' ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
                       {st.status === 'active' ? 'Khóa' : 'Mở'}
@@ -405,32 +475,19 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Gói dịch vụ</label>
-                  <select
-                    value={plan}
-                    onChange={(e) => setPlan(e.target.value as 'free' | 'pro')}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  >
-                    <option value="pro">Pro (Thu phí)</option>
-                    <option value="free">Free (Dùng thử)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Thời hạn</label>
-                  <select
-                    value={days}
-                    onChange={(e) => setDays(Number(e.target.value))}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  >
-                    <option value={7}>Dùng thử 7 ngày</option>
-                    <option value={30}>1 tháng (30 ngày)</option>
-                    <option value={90}>3 tháng (90 ngày)</option>
-                    <option value={365}>1 năm (365 ngày)</option>
-                    <option value={0}>Không giới hạn</option>
-                  </select>
-                </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Gói dịch vụ khách mua *</label>
+                <select
+                  value={plan}
+                  onChange={(e) => setPlan(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                >
+                  {STORE_PLAN_OPTIONS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
             <div className="shrink-0 flex justify-end gap-2 px-5 py-3.5 border-t border-slate-100 bg-slate-50/70">
@@ -446,6 +503,128 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
                 className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-amber-600 cursor-pointer"
               >
                 <Plus className="h-4 w-4" /> Tạo quán ngay
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Store Modal */}
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-md">
+          <form
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-md rounded-3xl bg-white shadow-2xl max-h-[90vh] flex flex-col overflow-hidden"
+          >
+            <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">Cập nhật thông tin quán</h3>
+                <p className="text-[11px] text-slate-500">?store={editing.slug}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng"
+                onClick={() => setEditing(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3 text-xs thin-scroll">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Tên quán *</label>
+                <input
+                  required
+                  value={editing.name}
+                  onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Tên chủ quán</label>
+                  <input
+                    value={editing.ownerName}
+                    onChange={(e) => setEditing({ ...editing, ownerName: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">SĐT liên hệ</label>
+                  <input
+                    value={editing.ownerPhone}
+                    onChange={(e) => setEditing({ ...editing, ownerPhone: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Gói dịch vụ đang dùng</label>
+                <select
+                  value={editing.plan}
+                  onChange={(e) => {
+                    const nextPlan = e.target.value;
+                    const meta = STORE_PLAN_OPTIONS.find((p) => p.id === nextPlan);
+                    let nextDate = editing.expiresDate;
+                    if (nextPlan === 'lifetime') {
+                      nextDate = '';
+                    } else if (meta && meta.days > 0) {
+                      const d = new Date();
+                      d.setDate(d.getDate() + meta.days);
+                      nextDate = d.toISOString().slice(0, 10);
+                    }
+                    setEditing({ ...editing, plan: nextPlan, expiresDate: nextDate });
+                  }}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                >
+                  {STORE_PLAN_OPTIONS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {editing.plan !== 'lifetime' && (
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Ngày hết hạn</label>
+                  <input
+                    type="date"
+                    value={editing.expiresDate}
+                    onChange={(e) => setEditing({ ...editing, expiresDate: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Trạng thái hoạt động</label>
+                <select
+                  value={editing.status}
+                  onChange={(e) => setEditing({ ...editing, status: e.target.value as 'active' | 'locked' })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                >
+                  <option value="active">Đang hoạt động</option>
+                  <option value="locked">Tạm khóa quán</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="shrink-0 flex justify-end gap-2 px-5 py-3.5 border-t border-slate-100 bg-slate-50/70">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-extrabold text-white hover:bg-amber-600 cursor-pointer"
+              >
+                Lưu thay đổi
               </button>
             </div>
           </form>

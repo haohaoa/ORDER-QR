@@ -115,7 +115,7 @@ function getTabFromUrl(urlStr?: string): AppTab | null {
 }
 
 const MainApp: React.FC = () => {
-  const { toast } = useDialog();
+  const { confirm, toast } = useDialog();
   const [tableParam] = useState(getTableParam);
 
   const initialStaffCache = useRef<StaffWorkspaceCache | null>(
@@ -549,6 +549,12 @@ const MainApp: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    const ok = await confirm(
+      'Xác nhận đăng xuất',
+      'Bạn có chắc muốn đăng xuất khỏi tài khoản hiện tại không?',
+      { danger: true, confirmText: 'Đăng xuất', cancelText: 'Ở lại' }
+    );
+    if (!ok) return;
     await apiRequest('authLogout');
     setSavedToken('');
     setActiveStore('', '');

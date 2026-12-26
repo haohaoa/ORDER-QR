@@ -234,8 +234,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </header>
 
-        {/* Scrollable view body — tận dụng tối đa 100% chiều rộng trên điện thoại */}
-        <main className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 lg:p-6 pb-20 lg:pb-8 thin-scroll">
+        {/* Scrollable view body — chừa đủ khoảng trống đáy để thanh công cụ mobile không bao giờ đè lên nội dung cuối */}
+        <main className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 lg:p-6 pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-8 thin-scroll">
           {children}
         </main>
 
