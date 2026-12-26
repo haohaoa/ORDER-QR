@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellOff, CheckCircle2, Send, Smartphone, Trash2 } from 'lucide-react';
+import { Bell, BellOff, CheckCircle2, Send, Smartphone, Trash2, Volume2 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
+import { playOrderChime, unlockOrderBell } from '../../utils/sound';
 import type { PushSubscriptionItem, User } from '../../types';
 import { formatTimeShort } from '../../utils/format';
 import {
@@ -188,6 +189,16 @@ export const PushNotificationsTab: React.FC<PushNotificationsTabProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" /> {testing ? 'Đang gửi...' : 'Gửi thử máy này'}
+              </button>
+              <button
+                onClick={() => {
+                  unlockOrderBell();
+                  playOrderChime(true);
+                  toast('Đang phát chuông báo đơn mới (3 hồi kéo dài)!', 'info');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+              >
+                <Volume2 className="h-3.5 w-3.5" /> Nghe thử chuông
               </button>
               <button
                 onClick={handleDisable}

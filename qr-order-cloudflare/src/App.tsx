@@ -77,6 +77,28 @@ function getTableParam(): string {
   }
 }
 
+function getTabFromUrl(urlStr?: string): AppTab | null {
+  try {
+    const search = urlStr ? new URL(urlStr, window.location.origin).search : window.location.search;
+    const raw = new URLSearchParams(search).get('tab') || '';
+    const allowed: AppTab[] = [
+      'dashboard',
+      'orders',
+      'menu',
+      'tables',
+      'workflows',
+      'documents',
+      'audit',
+      'accounts',
+      'notifications',
+      'backup',
+    ];
+    return allowed.includes(raw as AppTab) ? (raw as AppTab) : null;
+  } catch {
+    return null;
+  }
+}
+
 const MainApp: React.FC = () => {
   const { toast } = useDialog();
   const [tableParam] = useState(getTableParam);
@@ -96,6 +118,8 @@ const MainApp: React.FC = () => {
   });
   const [user, setUser] = useState<User | null>(() => initialStaffCache?.user || null);
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    const urlTab = getTabFromUrl();
+    if (urlTab) return urlTab;
     if (initialStaffCache?.activeTab) return initialStaffCache.activeTab;
     const u = initialStaffCache?.user;
     if (u && !u.permissions.manageGeneral && !u.permissions.adminAccounts) return 'tables';
@@ -281,7 +305,11 @@ const MainApp: React.FC = () => {
         setUser(res.user);
         setView('staff');
         const hasCache = Boolean(initialStaffCache?.user);
-        if (hasCache) {
+        const urlTab = getTabFromUrl();
+        if (urlTab) {
+          setActiveTab(urlTab);
+          void loadTab(urlTab, !hasCache);
+        } else if (hasCache) {
           const targetTab = initialStaffCache?.activeTab || getDefaultTabForUser(res.user);
           void loadTab(targetTab, false);
         } else {
@@ -302,6 +330,24 @@ const MainApp: React.FC = () => {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Chuyển thẳng tới đúng tab/nội dung khi người dùng bấm vào thông báo đẩy
+  useEffect(() => {
+    if (view !== 'staff' || !user || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'OPEN_NOTIFICATION' && event.data?.url) {
+        const nextTab = getTabFromUrl(String(event.data.url));
+        if (nextTab) {
+          setActiveTab(nextTab);
+          void loadTab(nextTab, false);
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    };
+  }, [view, user, loadTab]);
 
   // Mặc định luôn tự động bật thông báo đẩy (Web Push) cho nhân viên / chủ quán
   const autoPushTriedRef = useRef<string>('');

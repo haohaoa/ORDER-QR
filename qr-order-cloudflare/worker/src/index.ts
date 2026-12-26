@@ -664,11 +664,12 @@ async function sendOrderPushNotification(env: Env, order: JsonObj, kind: 'new_or
       ? `🆕 Đơn mới • ${tableName}`
       : `🔔 Chuyển bước • ${tableName}`;
   const body = `${preview}${items.length > 2 ? ` (+${items.length - 2} món)` : ''} • ${totalQty} món • ${formatVnd(order.total)}`;
-  const appUrl = env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/` : '/';
+  const appBase = env.PUBLIC_APP_URL ? env.PUBLIC_APP_URL.replace(/\/$/, '') : '';
+  const targetUrl = `${appBase}/?tab=orders&orderId=${encodeURIComponent(String(order.id || ''))}`;
   await broadcastWebPush(
     env,
     kind,
-    { title, body, tag: `order-${String(order.id)}`, url: appUrl },
+    { title, body, tag: `order-${String(order.id)}`, url: targetUrl },
     String(order.currentStepId || 'receive')
   );
 }
@@ -857,7 +858,7 @@ async function handleCancelOrder(env: Env, ctx: ExecutionContext, payload: JsonO
         title: `❌ Đã hủy đơn ${String(order.orderCode)}`,
         body: `${String(order.tableName || 'Mang đi')} • ${user.fullName}: ${reason}`,
         tag: `order-${String(order.id)}`,
-        url: env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/` : '/',
+        url: `${env.PUBLIC_APP_URL ? env.PUBLIC_APP_URL.replace(/\/$/, '') : ''}/?tab=orders&orderId=${encodeURIComponent(String(order.id))}`,
       }).catch(() => null)
     );
   }
@@ -933,7 +934,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           title: `${type === 'bill' ? '💰 Yêu cầu tính tiền' : '🔔 Gọi nhân viên'} • ${tableName}`,
           body: msgText,
           tag: `call-${tableId || tableName}-${type}`,
-          url: env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/` : '/',
+          url: `${env.PUBLIC_APP_URL ? env.PUBLIC_APP_URL.replace(/\/$/, '') : ''}/?tab=tables&tableId=${encodeURIComponent(tableId)}`,
         }).catch(() => null)
       );
       return { ok: true, cooldownLeft: 60 };
@@ -1491,7 +1492,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         title: '🔔 OrderQR — Thử thông báo thành công!',
         body: `Thiết bị của ${user.fullName} đã nhận được thông báo đẩy nền.`,
         tag: 'orderqr-test',
-        url: env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/` : '/',
+        url: `${env.PUBLIC_APP_URL ? env.PUBLIC_APP_URL.replace(/\/$/, '') : ''}/?tab=orders`,
       };
       if (endpoint) {
         const sub = await env.DB.prepare('SELECT * FROM PushSubscriptions WHERE endpoint = ?').bind(endpoint).first<PushSubRow>();
@@ -1577,7 +1578,7 @@ export default {
         title: `📊 Báo cáo chốt ca ${today}`,
         body: `Tổng đơn: ${stats?.cnt || 0} • Doanh thu: ${formatVnd(stats?.rev || 0)}`,
         tag: `report-${today}`,
-        url: env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/` : '/',
+        url: `${env.PUBLIC_APP_URL ? env.PUBLIC_APP_URL.replace(/\/$/, '') : ''}/?tab=dashboard`,
       });
     }
   },
