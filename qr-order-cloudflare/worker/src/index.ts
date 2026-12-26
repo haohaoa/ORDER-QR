@@ -89,6 +89,80 @@ async function hashPassword(env: Env, password: string): Promise<string> {
   return sha256Hex(`${salt}::${password}`);
 }
 
+const DEFAULT_STORE_ID = 'store_default';
+let mtSchemaReady = false;
+
+async function ensureMultiTenantSchema(env: Env): Promise<void> {
+  if (mtSchemaReady) return;
+  try {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS Stores (
+        id TEXT PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        ownerName TEXT DEFAULT '',
+        ownerPhone TEXT DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        plan TEXT NOT NULL DEFAULT 'free',
+        expiresAt TEXT DEFAULT '',
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      )`
+    ).run();
+    await ensurePushTable(env);
+    const alterStmts = [
+      "ALTER TABLE Users ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
+      'ALTER TABLE Users ADD COLUMN isSuperAdmin INTEGER NOT NULL DEFAULT 0',
+      "ALTER TABLE Tables ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
+      "ALTER TABLE MenuCategories ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
+      "ALTER TABLE MenuItems ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
+      "ALTER TABLE Workflows ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
+      "ALTER TABLE Orders ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
+      "ALTER TABLE Documents ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
+      "ALTER TABLE Announcements ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
+      "ALTER TABLE AuditLogs ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
+      "ALTER TABLE PushSubscriptions ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
+    ];
+    for (const sql of alterStmts) {
+      await env.DB.prepare(sql).run().catch(() => null);
+    }
+    const now = nowIso();
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO Stores (id, slug, name, ownerName, ownerPhone, status, plan, expiresAt, createdAt, updatedAt) VALUES (?, 'default', 'OrderQR Bistro', 'Chủ hệ thống', '', 'active', 'pro', '', ?, ?)"
+    )
+      .bind(DEFAULT_STORE_ID, now, now)
+      .run();
+    // Đảm bảo tài khoản admin gốc luôn là Super Admin
+    await env.DB.prepare("UPDATE Users SET isSuperAdmin = 1 WHERE lower(email) = 'admin'").run().catch(() => null);
+    mtSchemaReady = true;
+  } catch {
+    // ignore migration hiccups, retry next request
+  }
+}
+
+function storeKey(storeId: string, key: string): string {
+  return !storeId || storeId === DEFAULT_STORE_ID ? key : `s_${storeId}::${key}`;
+}
+
+async function resolvePublicStore(env: Env, payload: JsonObj): Promise<{ ok: true; storeId: string; store: JsonObj } | { ok: false; error: string }> {
+  const slug = String(payload.storeSlug || payload.store || '').trim().toLowerCase();
+  const explicitId = String(payload.storeId || '').trim();
+  let store: JsonObj | null = null;
+  if (explicitId) {
+    store = await env.DB.prepare('SELECT * FROM Stores WHERE id = ? LIMIT 1').bind(explicitId).first<JsonObj>();
+  } else if (slug && slug !== 'default') {
+    store = await env.DB.prepare('SELECT * FROM Stores WHERE lower(slug) = ? LIMIT 1').bind(slug).first<JsonObj>();
+  } else {
+    store = await env.DB.prepare('SELECT * FROM Stores WHERE id = ? LIMIT 1').bind(DEFAULT_STORE_ID).first<JsonObj>();
+  }
+  if (!store) return { ok: false, error: 'Không tìm thấy quán này. Vui lòng kiểm tra lại mã QR.' };
+  if (String(store.status || 'active') !== 'active') return { ok: false, error: `Quán "${String(store.name)}" hiện đang tạm ngưng hoạt động.` };
+  if (store.expiresAt && new Date(String(store.expiresAt)).getTime() < Date.now()) {
+    return { ok: false, error: `Gói sử dụng của quán "${String(store.name)}" đã hết hạn.` };
+  }
+  return { ok: true, storeId: String(store.id), store };
+}
+
 /* ============================================================
  * SETTINGS & HELPERS
  * ============================================================ */
@@ -106,14 +180,14 @@ async function setSetting(env: Env, key: string, value: string): Promise<void> {
     .run();
 }
 
-async function delSetting(env: Env, key: string): Promise<void> {
-  await env.DB.prepare('DELETE FROM Settings WHERE key = ?').bind(key).run();
-}
-
-async function getStoreConfig(env: Env): Promise<JsonObj> {
+async function getStoreConfig(env: Env, storeId = DEFAULT_STORE_ID): Promise<JsonObj> {
+  const storeRow = await env.DB.prepare('SELECT name, slug FROM Stores WHERE id = ?').bind(storeId).first<{ name: string; slug: string }>().catch(() => null);
   const { results } = await env.DB.prepare('SELECT key, value FROM Settings').all<{ key: string; value: string }>();
+  const prefix = `s_${storeId}::`;
   const cfg: JsonObj = {
-    storeName: 'OrderQR Bistro',
+    storeId,
+    storeSlug: storeRow?.slug || 'default',
+    storeName: storeRow?.name || 'OrderQR Bistro',
     tagline: 'Gọi món nhanh bằng mã QR',
     currency: 'VND',
     dailyReportHour: 22,
@@ -125,29 +199,36 @@ async function getStoreConfig(env: Env): Promise<JsonObj> {
     holidays: [] as string[],
   };
   for (const r of results) {
-    if (r.key === 'dailyReportHour' || r.key === 'slaCheckMinutes') cfg[r.key] = Number(r.value || 0);
-    else if (r.key === 'skipEmptyReports') cfg[r.key] = toBool(r.value);
-    else if (!r.key.startsWith('tg_') && r.key !== 'TELEGRAM_BOT_TOKEN' && r.key !== 'telegramBotUsername' && r.key !== 'ordersVersion') {
-      cfg[r.key] = r.value;
+    let k = '';
+    if (storeId === DEFAULT_STORE_ID) {
+      if (r.key.startsWith('s_') || r.key.startsWith('usage_req_') || r.key.startsWith('tg_') || r.key === 'TELEGRAM_BOT_TOKEN' || r.key === 'telegramBotUsername' || r.key === 'ordersVersion' || r.key === 'ordersLastType' || r.key === 'ordersLastMsg') continue;
+      k = r.key;
+    } else {
+      if (!r.key.startsWith(prefix)) continue;
+      k = r.key.slice(prefix.length);
+      if (k === 'ordersVersion' || k === 'ordersLastType' || k === 'ordersLastMsg') continue;
     }
+    if (k === 'dailyReportHour' || k === 'slaCheckMinutes') cfg[k] = Number(r.value || 0);
+    else if (k === 'skipEmptyReports') cfg[k] = toBool(r.value);
+    else cfg[k] = r.value;
   }
-  const hols = await env.DB.prepare('SELECT holidayDate FROM Holidays').all<{ holidayDate: string }>();
+  const hols = await env.DB.prepare('SELECT holidayDate FROM Holidays').all<{ holidayDate: string }>().catch(() => ({ results: [] }));
   cfg.holidays = hols.results.map((h) => String(h.holidayDate));
   return cfg;
 }
 
-async function bumpOrdersVersion(env: Env, eventType: string, message: string): Promise<void> {
+async function bumpOrdersVersion(env: Env, eventType: string, message: string, storeId = DEFAULT_STORE_ID): Promise<void> {
   const ver = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   await env.DB.batch([
     env.DB.prepare(
       'INSERT INTO Settings (key, value, updatedAt) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt'
-    ).bind('ordersVersion', ver, nowIso()),
+    ).bind(storeKey(storeId, 'ordersVersion'), ver, nowIso()),
     env.DB.prepare(
       'INSERT INTO Settings (key, value, updatedAt) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt'
-    ).bind('ordersLastType', eventType, nowIso()),
+    ).bind(storeKey(storeId, 'ordersLastType'), eventType, nowIso()),
     env.DB.prepare(
       'INSERT INTO Settings (key, value, updatedAt) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt'
-    ).bind('ordersLastMsg', message, nowIso()),
+    ).bind(storeKey(storeId, 'ordersLastMsg'), message, nowIso()),
   ]);
 }
 
@@ -189,8 +270,8 @@ async function ensureDefaultAdmin(env: Env): Promise<void> {
   const hash = await hashPassword(env, '123456');
   await env.DB.batch([
     env.DB.prepare(
-      'INSERT OR IGNORE INTO Users (id, email, fullName, department, passwordHash, status, rolePreset, permManageGeneral, permAdminAccounts, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)'
-    ).bind(id, 'admin', 'Chủ quán (Admin)', 'Quản trị hệ thống', hash, 'active', 'manager', now, now),
+      'INSERT OR IGNORE INTO Users (id, email, fullName, department, passwordHash, status, rolePreset, permManageGeneral, permAdminAccounts, storeId, isSuperAdmin, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, ?, 1, ?, ?)'
+    ).bind(id, 'admin', 'Chủ hệ thống (Admin)', 'Quản trị hệ thống', hash, 'active', 'manager', DEFAULT_STORE_ID, now, now),
     env.DB.prepare('INSERT OR IGNORE INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, 'receive'),
     env.DB.prepare('INSERT OR IGNORE INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, 'kitchen'),
     env.DB.prepare('INSERT OR IGNORE INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, 'payment'),
@@ -208,6 +289,8 @@ interface HydratedUser {
   department: string;
   status: string;
   rolePreset: string;
+  storeId: string;
+  isSuperAdmin: boolean;
   permissions: { steps: string[]; manageGeneral: boolean; adminAccounts: boolean };
   createdAt: string;
   updatedAt: string;
@@ -224,6 +307,8 @@ async function hydrateUser(env: Env, u: JsonObj): Promise<HydratedUser> {
     department: String(u.department || ''),
     status: String(u.status || 'active'),
     rolePreset: String(u.rolePreset || 'kitchen'),
+    storeId: String(u.storeId || DEFAULT_STORE_ID),
+    isSuperAdmin: toBool(u.isSuperAdmin) || String(u.email).toLowerCase() === 'admin',
     permissions: {
       steps: results.map((r) => String(r.stepId)),
       manageGeneral: toBool(u.permManageGeneral),
@@ -234,9 +319,9 @@ async function hydrateUser(env: Env, u: JsonObj): Promise<HydratedUser> {
   };
 }
 
-async function getAllUsersHydrated(env: Env): Promise<HydratedUser[]> {
+async function getAllUsersHydrated(env: Env, storeId = DEFAULT_STORE_ID): Promise<HydratedUser[]> {
   const [usersRes, stepsRes] = await Promise.all([
-    env.DB.prepare('SELECT * FROM Users ORDER BY createdAt ASC').all<JsonObj>(),
+    env.DB.prepare('SELECT * FROM Users WHERE storeId = ? ORDER BY createdAt ASC').bind(storeId).all<JsonObj>(),
     env.DB.prepare('SELECT userId, stepId FROM UserStepPermissions').all<{ userId: string; stepId: string }>(),
   ]);
   const stepMap = new Map<string, string[]>();
@@ -252,6 +337,8 @@ async function getAllUsersHydrated(env: Env): Promise<HydratedUser[]> {
     department: String(u.department || ''),
     status: String(u.status || 'active'),
     rolePreset: String(u.rolePreset || 'kitchen'),
+    storeId: String(u.storeId || DEFAULT_STORE_ID),
+    isSuperAdmin: toBool(u.isSuperAdmin) || String(u.email).toLowerCase() === 'admin',
     permissions: {
       steps: stepMap.get(String(u.id)) || [],
       manageGeneral: toBool(u.permManageGeneral),
@@ -274,9 +361,9 @@ async function getSessionUser(env: Env, token: string): Promise<HydratedUser | n
   return hydrateUser(env, u);
 }
 
-async function getAllMenuHydrated(env: Env): Promise<JsonObj[]> {
+async function getAllMenuHydrated(env: Env, storeId = DEFAULT_STORE_ID): Promise<JsonObj[]> {
   const [itemsRes, imgsRes, grpRes, chRes] = await Promise.all([
-    env.DB.prepare('SELECT * FROM MenuItems ORDER BY category, name').all<JsonObj>(),
+    env.DB.prepare('SELECT * FROM MenuItems WHERE storeId = ? ORDER BY category, name').bind(storeId).all<JsonObj>(),
     env.DB.prepare('SELECT * FROM MenuItemImages ORDER BY sortOrder ASC').all<JsonObj>(),
     env.DB.prepare('SELECT * FROM MenuOptionGroups ORDER BY sortOrder ASC').all<JsonObj>(),
     env.DB.prepare('SELECT * FROM MenuOptionChoices ORDER BY sortOrder ASC').all<JsonObj>(),
@@ -319,9 +406,9 @@ async function getAllMenuHydrated(env: Env): Promise<JsonObj[]> {
   });
 }
 
-async function getAllWorkflowsHydrated(env: Env): Promise<JsonObj[]> {
+async function getAllWorkflowsHydrated(env: Env, storeId = DEFAULT_STORE_ID): Promise<JsonObj[]> {
   const [wfRes, stRes, chRes] = await Promise.all([
-    env.DB.prepare('SELECT * FROM Workflows ORDER BY isDefault DESC, name ASC').all<JsonObj>(),
+    env.DB.prepare('SELECT * FROM Workflows WHERE storeId = ? ORDER BY isDefault DESC, name ASC').bind(storeId).all<JsonObj>(),
     env.DB.prepare('SELECT * FROM WorkflowSteps ORDER BY stepOrder ASC').all<JsonObj>(),
     env.DB.prepare('SELECT * FROM WorkflowStepChecklists ORDER BY sortOrder ASC').all<JsonObj>(),
   ]);
@@ -432,18 +519,20 @@ async function hydrateOrdersList(env: Env, orders: JsonObj[]): Promise<JsonObj[]
   });
 }
 
-async function getActiveOrdersHydrated(env: Env): Promise<JsonObj[]> {
+async function getActiveOrdersHydrated(env: Env, storeId = DEFAULT_STORE_ID): Promise<JsonObj[]> {
   const today = todayVnStr();
   const { results } = await env.DB.prepare(
-    "SELECT * FROM Orders WHERE status = 'processing' OR (status != 'cancelled' AND paymentStatus != 'paid') OR substr(createdAt, 1, 10) >= ? ORDER BY createdAt DESC LIMIT 500"
+    "SELECT * FROM Orders WHERE storeId = ? AND (status = 'processing' OR (status != 'cancelled' AND paymentStatus != 'paid') OR substr(createdAt, 1, 10) >= ?) ORDER BY createdAt DESC LIMIT 500"
   )
-    .bind(today)
+    .bind(storeId, today)
     .all<JsonObj>();
   return hydrateOrdersList(env, results);
 }
 
-async function getAllOrdersHydrated(env: Env): Promise<JsonObj[]> {
-  const { results } = await env.DB.prepare('SELECT * FROM Orders ORDER BY createdAt DESC LIMIT 2000').all<JsonObj>();
+async function getAllOrdersHydrated(env: Env, storeId = DEFAULT_STORE_ID): Promise<JsonObj[]> {
+  const { results } = await env.DB.prepare('SELECT * FROM Orders WHERE storeId = ? ORDER BY createdAt DESC LIMIT 2000')
+    .bind(storeId)
+    .all<JsonObj>();
   return hydrateOrdersList(env, results);
 }
 
@@ -569,6 +658,7 @@ async function encryptWebPushPayload(p256dh: string, auth: string, payloadObj: u
 interface PushSubRow {
   endpoint: string;
   userId: string;
+  storeId?: string;
   p256dh: string;
   auth: string;
   deviceLabel: string;
@@ -620,16 +710,19 @@ async function broadcastWebPush(
   env: Env,
   kind: 'new_order' | 'step' | 'issue' | 'report',
   payloadObj: { title: string; body: string; tag?: string; url?: string },
-  requiredStepId?: string
+  requiredStepId?: string,
+  storeId = DEFAULT_STORE_ID
 ): Promise<number> {
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return 0;
   await ensurePushTable(env);
-  const { results } = await env.DB.prepare('SELECT * FROM PushSubscriptions').all<PushSubRow>();
+  const { results } = await env.DB.prepare('SELECT * FROM PushSubscriptions WHERE storeId = ?')
+    .bind(storeId)
+    .all<PushSubRow>();
   if (!results.length) return 0;
 
   let usersMap: Map<string, HydratedUser> | null = null;
   if (requiredStepId) {
-    const users = await getAllUsersHydrated(env);
+    const users = await getAllUsersHydrated(env, storeId);
     usersMap = new Map(users.map((u) => [u.id, u]));
   }
 
@@ -651,7 +744,7 @@ async function broadcastWebPush(
   return settled.filter((r) => r.ok).length;
 }
 
-async function sendOrderPushNotification(env: Env, order: JsonObj, kind: 'new_order' | 'step'): Promise<void> {
+async function sendOrderPushNotification(env: Env, order: JsonObj, kind: 'new_order' | 'step', storeId = DEFAULT_STORE_ID): Promise<void> {
   const items = (order.items as JsonObj[]) || [];
   const totalQty = items.reduce((s, it) => s + Number(it.quantity || 1), 0);
   const preview = items
@@ -670,7 +763,8 @@ async function sendOrderPushNotification(env: Env, order: JsonObj, kind: 'new_or
     env,
     kind,
     { title, body, tag: `order-${String(order.id)}`, url: targetUrl },
-    String(order.currentStepId || 'receive')
+    String(order.currentStepId || 'receive'),
+    storeId
   );
 }
 
@@ -678,11 +772,18 @@ async function sendOrderPushNotification(env: Env, order: JsonObj, kind: 'new_or
  * CORE BUSINESS ACTIONS
  * ============================================================ */
 
-async function handleCreateOrder(env: Env, ctx: ExecutionContext, payload: JsonObj, user: HydratedUser | null, isGuest: boolean): Promise<JsonObj> {
+async function handleCreateOrder(
+  env: Env,
+  ctx: ExecutionContext,
+  payload: JsonObj,
+  user: HydratedUser | null,
+  isGuest: boolean,
+  storeId = DEFAULT_STORE_ID
+): Promise<JsonObj> {
   const items = (payload.items as JsonObj[]) || [];
   if (!items.length) return { ok: false, error: 'Đơn hàng chưa có món nào.' };
 
-  const [wfs, menu] = await Promise.all([getAllWorkflowsHydrated(env), getAllMenuHydrated(env)]);
+  const [wfs, menu] = await Promise.all([getAllWorkflowsHydrated(env, storeId), getAllMenuHydrated(env, storeId)]);
   const orderType = String(payload.orderType || 'dine_in');
   const wf = wfs.find((w) => w.active && w.orderType === orderType) || wfs.find((w) => w.active);
   const steps = ((wf?.steps as JsonObj[]) || []).filter((s) => toBool(s.enabled)).sort((a, b) => Number(a.order) - Number(b.order));
@@ -735,8 +836,8 @@ async function handleCreateOrder(env: Env, ctx: ExecutionContext, payload: JsonO
 
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
-      'INSERT INTO Orders (id, orderCode, tableId, tableName, orderType, guestName, note, subtotal, discount, total, status, paymentStatus, paymentMethod, currentStepId, workflowId, createdBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).bind(orderId, code, tableId, tableName, orderType, guestName, String(payload.note || ''), subtotal, discount, total, 'processing', 'unpaid', '', firstStepId, String(wf?.id || ''), isGuest ? 'guest_qr' : user?.email || 'system', now, now),
+      'INSERT INTO Orders (id, orderCode, tableId, tableName, orderType, guestName, note, subtotal, discount, total, status, paymentStatus, paymentMethod, currentStepId, workflowId, createdBy, storeId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).bind(orderId, code, tableId, tableName, orderType, guestName, String(payload.note || ''), subtotal, discount, total, 'processing', 'unpaid', '', firstStepId, String(wf?.id || ''), isGuest ? 'guest_qr' : user?.email || 'system', storeId, now, now),
     env.DB.prepare(
       'INSERT INTO OrderStepHistory (id, orderId, stepId, nextStepId, action, actorName, actedAt, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     ).bind(makeId('osh'), orderId, firstStepId, '', 'created', actorName, now, String(payload.note || '')),
@@ -751,7 +852,7 @@ async function handleCreateOrder(env: Env, ctx: ExecutionContext, payload: JsonO
     stmts.push(env.DB.prepare("UPDATE Tables SET status = 'occupied', activeOrderId = ?, updatedAt = ? WHERE id = ?").bind(orderId, now, tableId));
   }
   await env.DB.batch(stmts);
-  await bumpOrdersVersion(env, 'new_order', `Đơn mới ${code} (${tableName})`);
+  await bumpOrdersVersion(env, 'new_order', `Đơn mới ${code} (${tableName})`, storeId);
   await logAudit(env, { email: isGuest ? 'guest_qr' : user?.email, fullName: actorName }, 'ORDER_CREATE', 'order', orderId, `Tạo đơn ${code}`, `total=${total}`);
 
   const hydrated: JsonObj = {
@@ -778,19 +879,21 @@ async function handleCreateOrder(env: Env, ctx: ExecutionContext, payload: JsonO
     checklist: {},
     issues: [],
   };
-  ctx.waitUntil(sendOrderPushNotification(env, hydrated, 'new_order').catch(() => null));
+  ctx.waitUntil(sendOrderPushNotification(env, hydrated, 'new_order', storeId).catch(() => null));
   return { ok: true, order: hydrated };
 }
 
 async function handleAdvanceOrder(env: Env, ctx: ExecutionContext, payload: JsonObj, user: HydratedUser): Promise<JsonObj> {
   const order = await env.DB.prepare('SELECT * FROM Orders WHERE id = ?').bind(String(payload.orderId || '')).first<JsonObj>();
   if (!order) return { ok: false, error: 'Không tìm thấy đơn hàng.' };
+  const orderStoreId = String(order.storeId || DEFAULT_STORE_ID);
+  if (!user.isSuperAdmin && orderStoreId !== user.storeId) return { ok: false, error: 'Không có quyền truy cập đơn của quán khác.' };
   if (String(order.status) !== 'processing') return { ok: false, error: 'Đơn đã được xử lý trước đó.' };
   if (!user.permissions.manageGeneral && !user.permissions.steps.includes(String(order.currentStepId))) {
     return { ok: false, error: 'Bạn không có quyền thực hiện bước này.' };
   }
 
-  const wfs = await getAllWorkflowsHydrated(env);
+  const wfs = await getAllWorkflowsHydrated(env, orderStoreId);
   const wf = wfs.find((w) => w.id === order.workflowId) || wfs.find((w) => w.active);
   const steps = ((wf?.steps as JsonObj[]) || []).filter((s) => toBool(s.enabled)).sort((a, b) => Number(a.order) - Number(b.order));
   const idx = steps.findIndex((s) => s.id === order.currentStepId);
@@ -808,12 +911,12 @@ async function handleAdvanceOrder(env: Env, ctx: ExecutionContext, payload: Json
     stmts.push(env.DB.prepare("UPDATE Tables SET status = 'waiting_payment', updatedAt = ? WHERE id = ?").bind(now, String(order.tableId)));
   }
   await env.DB.batch(stmts);
-  await bumpOrdersVersion(env, 'update', `${isLast ? 'Hoàn tất ' : 'Cập nhật '}${String(order.orderCode)}`);
+  await bumpOrdersVersion(env, 'update', `${isLast ? 'Hoàn tất ' : 'Cập nhật '}${String(order.orderCode)}`, orderStoreId);
   await logAudit(env, user, 'ORDER_STEP_ADVANCE', 'order', String(order.id), `${order.orderCode} → ${nextStepId}`);
 
   const hydrated = await getOrderHydratedById(env, String(order.id));
   if (hydrated && !isLast) {
-    ctx.waitUntil(sendOrderPushNotification(env, hydrated, 'step').catch(() => null));
+    ctx.waitUntil(sendOrderPushNotification(env, hydrated, 'step', orderStoreId).catch(() => null));
   }
   return { ok: true, order: hydrated };
 }
@@ -823,6 +926,8 @@ async function handleCancelOrder(env: Env, ctx: ExecutionContext, payload: JsonO
   if (!reason) return { ok: false, error: 'Bắt buộc nhập lý do hủy đơn.' };
   const order = await env.DB.prepare('SELECT * FROM Orders WHERE id = ?').bind(String(payload.orderId || '')).first<JsonObj>();
   if (!order) return { ok: false, error: 'Không tìm thấy đơn hàng.' };
+  const orderStoreId = String(order.storeId || DEFAULT_STORE_ID);
+  if (!user.isSuperAdmin && orderStoreId !== user.storeId) return { ok: false, error: 'Không có quyền hủy đơn của quán khác.' };
   const p = user.permissions;
   if (!p.manageGeneral && !p.steps.some((s) => ['receive', 'kitchen', 'payment'].includes(s))) {
     return { ok: false, error: 'Bạn không có quyền hủy đơn.' };
@@ -849,7 +954,7 @@ async function handleCancelOrder(env: Env, ctx: ExecutionContext, payload: JsonO
     }
   }
 
-  await bumpOrdersVersion(env, 'issue', `Hủy đơn ${String(order.orderCode)} (${reason})`);
+  await bumpOrdersVersion(env, 'issue', `Hủy đơn ${String(order.orderCode)} (${reason})`, orderStoreId);
   await logAudit(env, user, 'ORDER_CANCEL', 'order', String(order.id), `Hủy đơn ${order.orderCode}: ${reason}`);
   const hydrated = await getOrderHydratedById(env, String(order.id));
   if (hydrated) {
@@ -859,7 +964,7 @@ async function handleCancelOrder(env: Env, ctx: ExecutionContext, payload: JsonO
         body: `${String(order.tableName || 'Mang đi')} • ${user.fullName}: ${reason}`,
         tag: `order-${String(order.id)}`,
         url: `${env.PUBLIC_APP_URL ? env.PUBLIC_APP_URL.replace(/\/$/, '') : ''}/?tab=orders&orderId=${encodeURIComponent(String(order.id))}`,
-      }).catch(() => null)
+      }, undefined, orderStoreId).catch(() => null)
     );
   }
   return { ok: true, order: hydrated };
@@ -870,32 +975,46 @@ async function handleCancelOrder(env: Env, ctx: ExecutionContext, payload: JsonO
  * ============================================================ */
 
 async function handleApi(env: Env, ctx: ExecutionContext, action: string, payload: JsonObj, token: string, workerOrigin = ''): Promise<JsonObj> {
+  await ensureMultiTenantSchema(env);
   await ensureDefaultAdmin(env);
 
   // Public actions
   switch (action) {
     case 'ping':
-      return { ok: true, serverTime: nowIso(), schema: 'cloudflare-d1-sql' };
+      return { ok: true, serverTime: nowIso(), schema: 'cloudflare-d1-multi-tenant' };
 
     case 'getPublicData': {
+      const sr = await resolvePublicStore(env, payload);
+      if (!sr.ok) return sr;
+      const sid = sr.storeId;
       const [menu, tablesRes, annRes, settings] = await Promise.all([
-        getAllMenuHydrated(env),
-        env.DB.prepare('SELECT * FROM Tables ORDER BY code ASC').all<JsonObj>(),
-        env.DB.prepare('SELECT * FROM Announcements ORDER BY pinned DESC, createdAt DESC').all<JsonObj>(),
-        getStoreConfig(env),
+        getAllMenuHydrated(env, sid),
+        env.DB.prepare('SELECT * FROM Tables WHERE storeId = ? ORDER BY code ASC').bind(sid).all<JsonObj>(),
+        env.DB.prepare('SELECT * FROM Announcements WHERE storeId = ? ORDER BY pinned DESC, createdAt DESC').bind(sid).all<JsonObj>(),
+        getStoreConfig(env, sid),
       ]);
-      return { ok: true, menu, tables: tablesRes.results, announcements: annRes.results.map((a) => ({ ...a, pinned: toBool(a.pinned) })), settings };
+      return {
+        ok: true,
+        store: { id: sid, slug: String(sr.store.slug), name: String(sr.store.name), status: String(sr.store.status) },
+        menu,
+        tables: tablesRes.results,
+        announcements: annRes.results.map((a) => ({ ...a, pinned: toBool(a.pinned) })),
+        settings,
+      };
     }
 
     case 'getTableOrders': {
+      const sr = await resolvePublicStore(env, payload);
+      if (!sr.ok) return sr;
+      const sid = sr.storeId;
       const code = String(payload.tableCode || '').trim().toLowerCase();
-      const workflows = await getAllWorkflowsHydrated(env);
+      const workflows = await getAllWorkflowsHydrated(env, sid);
       if (!code) return { ok: true, tableOrders: [], workflows };
-      const tbl = await env.DB.prepare('SELECT * FROM Tables WHERE lower(code) = ? OR lower(id) = ? OR lower(name) = ? LIMIT 1')
-        .bind(code, code, code)
+      const tbl = await env.DB.prepare('SELECT * FROM Tables WHERE storeId = ? AND (lower(code) = ? OR lower(id) = ? OR lower(name) = ?) LIMIT 1')
+        .bind(sid, code, code, code)
         .first<JsonObj>();
       if (tbl && String(tbl.status) === 'available') return { ok: true, tableOrders: [], workflows };
-      const active = await getActiveOrdersHydrated(env);
+      const active = await getActiveOrdersHydrated(env, sid);
       const tableOrders = active.filter((o) => {
         if (o.status === 'cancelled' || (o.status === 'completed' && o.paymentStatus === 'paid')) return false;
         const oid = String(o.tableId || '').toLowerCase();
@@ -907,14 +1026,20 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       return { ok: true, tableOrders, workflows };
     }
 
-    case 'createGuestOrder':
-      return handleCreateOrder(env, ctx, payload, null, true);
+    case 'createGuestOrder': {
+      const sr = await resolvePublicStore(env, payload);
+      if (!sr.ok) return sr;
+      return handleCreateOrder(env, ctx, payload, null, true, sr.storeId);
+    }
 
     case 'guestCallStaff': {
+      const sr = await resolvePublicStore(env, payload);
+      if (!sr.ok) return sr;
+      const sid = sr.storeId;
       const type = String(payload.type || 'support') === 'bill' ? 'bill' : 'support';
       const tableId = String(payload.tableId || '').trim();
       const tableName = String(payload.tableName || 'Khách QR').trim();
-      const key = `call_${(tableId || tableName).replace(/[^a-zA-Z0-9_-]/g, '_')}_${type}`;
+      const key = `call_${sid}_${(tableId || tableName).replace(/[^a-zA-Z0-9_-]/g, '_')}_${type}`;
       const nowMs = Date.now();
       const rl = await env.DB.prepare('SELECT expiresAt FROM RateLimits WHERE key = ?').bind(key).first<{ expiresAt: number }>();
       if (rl && rl.expiresAt > nowMs) {
@@ -925,17 +1050,17 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         .bind(key, nowMs + 60000)
         .run();
       if (type === 'bill' && tableId) {
-        await env.DB.prepare("UPDATE Tables SET status = 'waiting_payment', updatedAt = ? WHERE id = ? AND status != 'available'").bind(nowIso(), tableId).run();
+        await env.DB.prepare("UPDATE Tables SET status = 'waiting_payment', updatedAt = ? WHERE id = ? AND storeId = ? AND status != 'available'").bind(nowIso(), tableId, sid).run();
       }
       const msgText = type === 'bill' ? 'Yêu cầu tính tiền' : 'Cần nhân viên hỗ trợ tại bàn';
-      await bumpOrdersVersion(env, 'issue', `${type === 'bill' ? '💰 ' : '🔔 '}${tableName}: ${msgText}`);
+      await bumpOrdersVersion(env, 'issue', `${type === 'bill' ? '💰 ' : '🔔 '}${tableName}: ${msgText}`, sid);
       ctx.waitUntil(
         broadcastWebPush(env, 'issue', {
           title: `${type === 'bill' ? '💰 Yêu cầu tính tiền' : '🔔 Gọi nhân viên'} • ${tableName}`,
           body: msgText,
-          tag: `call-${tableId || tableName}-${type}`,
+          tag: `call-${sid}-${tableId || tableName}-${type}`,
           url: `${env.PUBLIC_APP_URL ? env.PUBLIC_APP_URL.replace(/\/$/, '') : ''}/?tab=tables&tableId=${encodeURIComponent(tableId)}`,
-        }).catch(() => null)
+        }, undefined, sid).catch(() => null)
       );
       return { ok: true, cooldownLeft: 60 };
     }
@@ -994,11 +1119,19 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const password = String(payload.password || '');
       const u = await env.DB.prepare('SELECT * FROM Users WHERE lower(email) = ?').bind(email).first<JsonObj>();
       if (!u || String(u.passwordHash) !== (await hashPassword(env, password))) {
-        return { ok: false, error: 'Email hoặc mật khẩu không chính xác.' };
+        return { ok: false, error: 'Tài khoản hoặc mật khẩu không chính xác.' };
       }
       if (u.status !== 'active') return { ok: false, error: u.status === 'locked' ? 'Tài khoản đã bị khóa.' : 'Tài khoản đang chờ duyệt.' };
+      const uStoreId = String(u.storeId || DEFAULT_STORE_ID);
+      const isSuper = toBool(u.isSuperAdmin) || String(u.email).toLowerCase() === 'admin';
+      if (!isSuper) {
+        const st = await env.DB.prepare('SELECT name, status, expiresAt FROM Stores WHERE id = ?').bind(uStoreId).first<{ name: string; status: string; expiresAt: string }>();
+        if (!st || st.status !== 'active') return { ok: false, error: 'Quán của bạn đang tạm khóa. Vui lòng liên hệ quản trị viên.' };
+        if (st.expiresAt && new Date(st.expiresAt).getTime() < Date.now()) {
+          return { ok: false, error: `Gói sử dụng của "${st.name}" đã hết hạn. Vui lòng gia hạn.` };
+        }
+      }
       const sessTok = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
-      // Giữ phiên đăng nhập vĩnh viễn cho đến khi nhân viên tự đăng xuất, chủ khóa/hủy quyền hoặc xóa tài khoản
       await env.DB.prepare('INSERT INTO Sessions (token, userId, email, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?)')
         .bind(sessTok, String(u.id), String(u.email), 'never', nowIso())
         .run();
@@ -1023,16 +1156,20 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
   if (!user) return { ok: false, error: 'Vui lòng đăng nhập để tiếp tục.', code: 'UNAUTHORIZED' };
   if (user.status !== 'active') return { ok: false, error: 'Tài khoản đang bị khóa hoặc chờ duyệt.', code: 'FORBIDDEN' };
 
-  const requireGeneral = () => (user.permissions.manageGeneral ? null : { ok: false, error: 'Cần quyền Quản lý chung.' });
-  const requireAdmin = () => (user.permissions.adminAccounts ? null : { ok: false, error: 'Cần quyền Chủ quán / Admin Tài khoản.' });
+  // Super Admin có thể chọn quán đang quản lý qua payload.__storeId; chủ quán & nhân viên luôn khóa chặt vào user.storeId
+  const sid = user.isSuperAdmin && payload.__storeId ? String(payload.__storeId) : user.storeId;
+
+  const requireGeneral = () => (user.permissions.manageGeneral || user.isSuperAdmin ? null : { ok: false, error: 'Cần quyền Quản lý chung.' });
+  const requireAdmin = () => (user.permissions.adminAccounts || user.isSuperAdmin ? null : { ok: false, error: 'Cần quyền Chủ quán / Admin Tài khoản.' });
+  const requireSuper = () => (user.isSuperAdmin ? null : { ok: false, error: 'Chỉ Super Admin hệ thống mới có quyền quản lý các quán.' });
 
   switch (action) {
     case 'checkOrdersVersion':
       return {
         ok: true,
-        version: (await getSetting(env, 'ordersVersion')) || '1',
-        eventType: (await getSetting(env, 'ordersLastType')) || 'init',
-        message: (await getSetting(env, 'ordersLastMsg')) || '',
+        version: (await getSetting(env, storeKey(sid, 'ordersVersion'))) || '1',
+        eventType: (await getSetting(env, storeKey(sid, 'ordersLastType'))) || 'init',
+        message: (await getSetting(env, storeKey(sid, 'ordersLastMsg'))) || '',
       };
 
     case 'loadInitialData':
@@ -1040,10 +1177,10 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         ok: true,
         appUrl: env.PUBLIC_APP_URL || '',
         user,
-        settings: await getStoreConfig(env),
-        workflows: await getAllWorkflowsHydrated(env),
-        orders: await getAllOrdersHydrated(env),
-        announcements: (await env.DB.prepare('SELECT * FROM Announcements ORDER BY pinned DESC, createdAt DESC').all<JsonObj>()).results.map((a) => ({ ...a, pinned: toBool(a.pinned) })),
+        settings: await getStoreConfig(env, sid),
+        workflows: await getAllWorkflowsHydrated(env, sid),
+        orders: await getAllOrdersHydrated(env, sid),
+        announcements: (await env.DB.prepare('SELECT * FROM Announcements WHERE storeId = ? ORDER BY pinned DESC, createdAt DESC').bind(sid).all<JsonObj>()).results.map((a) => ({ ...a, pinned: toBool(a.pinned) })),
         syncedAt: nowIso(),
       };
 
@@ -1051,36 +1188,37 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const tab = String(payload.tab || 'dashboard');
       const res: JsonObj = { ok: true, tab, appUrl: env.PUBLIC_APP_URL || '', syncedAt: nowIso() };
       if (tab === 'dashboard') {
-        res.orders = await getAllOrdersHydrated(env);
-        res.workflows = await getAllWorkflowsHydrated(env);
-        res.announcements = (await env.DB.prepare('SELECT * FROM Announcements ORDER BY pinned DESC, createdAt DESC').all<JsonObj>()).results.map((a) => ({ ...a, pinned: toBool(a.pinned) }));
+        res.orders = await getAllOrdersHydrated(env, sid);
+        res.workflows = await getAllWorkflowsHydrated(env, sid);
+        res.announcements = (await env.DB.prepare('SELECT * FROM Announcements WHERE storeId = ? ORDER BY pinned DESC, createdAt DESC').bind(sid).all<JsonObj>()).results.map((a) => ({ ...a, pinned: toBool(a.pinned) }));
       } else if (tab === 'orders') {
-        res.orders = await getActiveOrdersHydrated(env);
-        res.workflows = await getAllWorkflowsHydrated(env);
-        res.menu = await getAllMenuHydrated(env);
+        res.orders = await getActiveOrdersHydrated(env, sid);
+        res.workflows = await getAllWorkflowsHydrated(env, sid);
+        res.menu = await getAllMenuHydrated(env, sid);
+        res.settings = await getStoreConfig(env, sid);
       } else if (tab === 'menu') {
-        res.categories = (await env.DB.prepare('SELECT * FROM MenuCategories ORDER BY sortOrder ASC').all<JsonObj>()).results;
-        res.menu = await getAllMenuHydrated(env);
+        res.categories = (await env.DB.prepare('SELECT * FROM MenuCategories WHERE storeId = ? ORDER BY sortOrder ASC').bind(sid).all<JsonObj>()).results;
+        res.menu = await getAllMenuHydrated(env, sid);
       } else if (tab === 'tables') {
-        res.tables = (await env.DB.prepare('SELECT * FROM Tables ORDER BY code ASC').all<JsonObj>()).results;
-        res.orders = await getActiveOrdersHydrated(env);
-        res.menu = await getAllMenuHydrated(env);
-        res.workflows = await getAllWorkflowsHydrated(env);
-        res.settings = await getStoreConfig(env);
+        res.tables = (await env.DB.prepare('SELECT * FROM Tables WHERE storeId = ? ORDER BY code ASC').bind(sid).all<JsonObj>()).results;
+        res.orders = await getActiveOrdersHydrated(env, sid);
+        res.menu = await getAllMenuHydrated(env, sid);
+        res.workflows = await getAllWorkflowsHydrated(env, sid);
+        res.settings = await getStoreConfig(env, sid);
       } else if (tab === 'workflows') {
-        res.workflows = await getAllWorkflowsHydrated(env);
+        res.workflows = await getAllWorkflowsHydrated(env, sid);
       } else if (tab === 'documents') {
-        res.documents = (await env.DB.prepare('SELECT * FROM Documents ORDER BY createdAt DESC').all<JsonObj>()).results;
+        res.documents = (await env.DB.prepare('SELECT * FROM Documents WHERE storeId = ? ORDER BY createdAt DESC').bind(sid).all<JsonObj>()).results;
       } else if (tab === 'audit') {
-        res.auditLogs = (await env.DB.prepare('SELECT * FROM AuditLogs ORDER BY timestamp DESC LIMIT 500').all<JsonObj>()).results;
+        res.auditLogs = (await env.DB.prepare('SELECT * FROM AuditLogs WHERE storeId = ? ORDER BY timestamp DESC LIMIT 500').bind(sid).all<JsonObj>()).results;
       } else if (tab === 'accounts') {
         if (requireAdmin()) return requireAdmin()!;
-        res.users = await getAllUsersHydrated(env);
-        res.workflows = await getAllWorkflowsHydrated(env);
-        res.settings = await getStoreConfig(env);
+        res.users = await getAllUsersHydrated(env, sid);
+        res.workflows = await getAllWorkflowsHydrated(env, sid);
+        res.settings = await getStoreConfig(env, sid);
       } else if (tab === 'notifications') {
         await ensurePushTable(env);
-        const { results } = await env.DB.prepare('SELECT endpoint, userId, deviceLabel, notifyNewOrder, notifyStep, notifyIssue, notifyReport, createdAt, updatedAt FROM PushSubscriptions ORDER BY updatedAt DESC').all<JsonObj>();
+        const { results } = await env.DB.prepare('SELECT endpoint, userId, deviceLabel, notifyNewOrder, notifyStep, notifyIssue, notifyReport, createdAt, updatedAt FROM PushSubscriptions WHERE storeId = ? ORDER BY updatedAt DESC').bind(sid).all<JsonObj>();
         res.vapidPublicKey = env.VAPID_PUBLIC_KEY || '';
         res.pushSubscriptions = results.map((s) => ({
           endpoint: String(s.endpoint),
@@ -1093,17 +1231,21 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           createdAt: String(s.createdAt || ''),
           updatedAt: String(s.updatedAt || ''),
         }));
-        res.settings = await getStoreConfig(env);
+        res.settings = await getStoreConfig(env, sid);
       } else if (tab === 'backup') {
         if (requireGeneral()) return requireGeneral()!;
-        res.orders = await getAllOrdersHydrated(env);
-        res.settings = await getStoreConfig(env);
+        res.orders = await getAllOrdersHydrated(env, sid);
+        res.settings = await getStoreConfig(env, sid);
+      } else if (tab === 'stores') {
+        if (requireSuper()) return requireSuper()!;
+        const { results: stores } = await env.DB.prepare('SELECT * FROM Stores ORDER BY createdAt ASC').all<JsonObj>();
+        res.stores = stores;
       }
       return res;
     }
 
     case 'createOrder':
-      return handleCreateOrder(env, ctx, payload, user, false);
+      return handleCreateOrder(env, ctx, payload, user, false, sid);
     case 'advanceOrderStep':
       return handleAdvanceOrder(env, ctx, payload, user);
     case 'cancelOrder':
@@ -1181,17 +1323,18 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       if (requireGeneral()) return requireGeneral()!;
       const now = nowIso();
       const id = String(payload.id || makeId('tbl'));
-      const code = String(payload.code || `B${Math.floor(10 + Math.random() * 89)}`).trim().toUpperCase();
+      const rawCode = String(payload.code || `B${Math.floor(10 + Math.random() * 89)}`).trim().toUpperCase();
+      const code = sid === DEFAULT_STORE_ID || rawCode.includes('-') ? rawCode : `${sid.slice(-4).toUpperCase()}-${rawCode}`;
       await env.DB.prepare(
-        'INSERT INTO Tables (id, code, name, area, capacity, status, activeOrderId, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET code = excluded.code, name = excluded.name, area = excluded.area, capacity = excluded.capacity, status = excluded.status, updatedAt = excluded.updatedAt'
+        'INSERT INTO Tables (id, code, name, area, capacity, status, activeOrderId, storeId, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET code = excluded.code, name = excluded.name, area = excluded.area, capacity = excluded.capacity, status = excluded.status, updatedAt = excluded.updatedAt'
       )
-        .bind(id, code, String(payload.name || code), String(payload.area || 'Tầng 1'), Number(payload.capacity || 4), String(payload.status || 'available'), String(payload.activeOrderId || ''), now)
+        .bind(id, code, String(payload.name || rawCode), String(payload.area || 'Tầng 1'), Number(payload.capacity || 4), String(payload.status || 'available'), String(payload.activeOrderId || ''), sid, now)
         .run();
-      return { ok: true, table: { id, code, name: payload.name || code, area: payload.area || 'Tầng 1', capacity: Number(payload.capacity || 4), status: payload.status || 'available', updatedAt: now } };
+      return { ok: true, table: { id, code, name: payload.name || rawCode, area: payload.area || 'Tầng 1', capacity: Number(payload.capacity || 4), status: payload.status || 'available', updatedAt: now } };
     }
     case 'deleteTable': {
       if (requireGeneral()) return requireGeneral()!;
-      await env.DB.prepare('DELETE FROM Tables WHERE id = ?').bind(String(payload.id || '')).run();
+      await env.DB.prepare('DELETE FROM Tables WHERE id = ? AND storeId = ?').bind(String(payload.id || ''), sid).run();
       return { ok: true };
     }
 
@@ -1201,32 +1344,31 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const id = String(payload.id || makeId('cat'));
       const newName = String(payload.name || '').trim();
       if (!newName) return { ok: false, error: 'Tên loại sản phẩm không được để trống.' };
-      const existingCat = await env.DB.prepare('SELECT name FROM MenuCategories WHERE id = ?').bind(id).first<{ name: string }>();
+      const existingCat = await env.DB.prepare('SELECT name FROM MenuCategories WHERE id = ? AND storeId = ?').bind(id, sid).first<{ name: string }>();
       await env.DB.prepare(
-        'INSERT INTO MenuCategories (id, name, sortOrder, description, updatedAt) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, sortOrder = excluded.sortOrder, description = excluded.description, updatedAt = excluded.updatedAt'
+        'INSERT INTO MenuCategories (id, name, sortOrder, description, storeId, updatedAt) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, sortOrder = excluded.sortOrder, description = excluded.description, updatedAt = excluded.updatedAt'
       )
-        .bind(id, newName, Number(payload.sortOrder || 1), String(payload.description || ''), now)
+        .bind(id, newName, Number(payload.sortOrder || 1), String(payload.description || ''), sid, now)
         .run();
-      // Nếu đổi tên loại -> tự động đồng bộ tên loại cho tất cả món đang thuộc loại đó
       if (existingCat && existingCat.name && existingCat.name !== newName) {
-        await env.DB.prepare('UPDATE MenuItems SET category = ?, updatedAt = ? WHERE category = ?')
-          .bind(newName, now, existingCat.name)
+        await env.DB.prepare('UPDATE MenuItems SET category = ?, updatedAt = ? WHERE category = ? AND storeId = ?')
+          .bind(newName, now, existingCat.name, sid)
           .run();
       }
-      return { ok: true, categories: (await env.DB.prepare('SELECT * FROM MenuCategories ORDER BY sortOrder ASC').all<JsonObj>()).results };
+      return { ok: true, categories: (await env.DB.prepare('SELECT * FROM MenuCategories WHERE storeId = ? ORDER BY sortOrder ASC').bind(sid).all<JsonObj>()).results };
     }
     case 'deleteMenuCategory': {
       if (requireGeneral()) return requireGeneral()!;
       const id = String(payload.id || '');
-      const existingCat = await env.DB.prepare('SELECT name FROM MenuCategories WHERE id = ?').bind(id).first<{ name: string }>();
+      const existingCat = await env.DB.prepare('SELECT name FROM MenuCategories WHERE id = ? AND storeId = ?').bind(id, sid).first<{ name: string }>();
       if (existingCat?.name) {
-        const cnt = await env.DB.prepare('SELECT COUNT(*) AS c FROM MenuItems WHERE category = ?').bind(existingCat.name).first<{ c: number }>();
+        const cnt = await env.DB.prepare('SELECT COUNT(*) AS c FROM MenuItems WHERE category = ? AND storeId = ?').bind(existingCat.name, sid).first<{ c: number }>();
         if (cnt && Number(cnt.c) > 0) {
           return { ok: false, error: `Còn ${cnt.c} món thuộc loại "${existingCat.name}". Vui lòng chuyển hoặc xóa món trước.` };
         }
       }
-      await env.DB.prepare('DELETE FROM MenuCategories WHERE id = ?').bind(id).run();
-      return { ok: true, categories: (await env.DB.prepare('SELECT * FROM MenuCategories ORDER BY sortOrder ASC').all<JsonObj>()).results };
+      await env.DB.prepare('DELETE FROM MenuCategories WHERE id = ? AND storeId = ?').bind(id, sid).run();
+      return { ok: true, categories: (await env.DB.prepare('SELECT * FROM MenuCategories WHERE storeId = ? ORDER BY sortOrder ASC').bind(sid).all<JsonObj>()).results };
     }
 
     case 'saveMenuItem': {
@@ -1243,8 +1385,8 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       if (imgs.length === 0) return { ok: false, error: 'Bắt buộc có ít nhất 1 hình ảnh cho món ăn.' };
       const stmts: D1PreparedStatement[] = [
         env.DB.prepare(
-          'INSERT INTO MenuItems (id, name, category, price, description, imageUrl, available, featured, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, category = excluded.category, price = excluded.price, description = excluded.description, imageUrl = excluded.imageUrl, available = excluded.available, featured = excluded.featured, updatedAt = excluded.updatedAt'
-        ).bind(id, name, category, price, String(payload.description || ''), imgs[0], payload.available !== false ? 1 : 0, payload.featured ? 1 : 0, now),
+          'INSERT INTO MenuItems (id, name, category, price, description, imageUrl, available, featured, storeId, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, category = excluded.category, price = excluded.price, description = excluded.description, imageUrl = excluded.imageUrl, available = excluded.available, featured = excluded.featured, updatedAt = excluded.updatedAt'
+        ).bind(id, name, category, price, String(payload.description || ''), imgs[0], payload.available !== false ? 1 : 0, payload.featured ? 1 : 0, sid, now),
         env.DB.prepare('DELETE FROM MenuItemImages WHERE menuItemId = ?').bind(id),
         env.DB.prepare('DELETE FROM MenuOptionChoices WHERE groupId IN (SELECT id FROM MenuOptionGroups WHERE menuItemId = ?)').bind(id),
         env.DB.prepare('DELETE FROM MenuOptionGroups WHERE menuItemId = ?').bind(id),
@@ -1260,7 +1402,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         });
       });
       await env.DB.batch(stmts);
-      return { ok: true, menu: await getAllMenuHydrated(env) };
+      return { ok: true, menu: await getAllMenuHydrated(env, sid) };
     }
     case 'deleteMenuItem': {
       if (requireGeneral()) return requireGeneral()!;
@@ -1269,7 +1411,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         env.DB.prepare('DELETE FROM MenuItemImages WHERE menuItemId = ?').bind(id),
         env.DB.prepare('DELETE FROM MenuOptionChoices WHERE groupId IN (SELECT id FROM MenuOptionGroups WHERE menuItemId = ?)').bind(id),
         env.DB.prepare('DELETE FROM MenuOptionGroups WHERE menuItemId = ?').bind(id),
-        env.DB.prepare('DELETE FROM MenuItems WHERE id = ?').bind(id),
+        env.DB.prepare('DELETE FROM MenuItems WHERE id = ? AND storeId = ?').bind(id, sid),
       ]);
       return { ok: true };
     }
@@ -1280,8 +1422,8 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const id = String(payload.id || makeId('wf'));
       const stmts: D1PreparedStatement[] = [
         env.DB.prepare(
-          'INSERT INTO Workflows (id, name, orderType, active, isDefault, updatedAt) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, orderType = excluded.orderType, active = excluded.active, isDefault = excluded.isDefault, updatedAt = excluded.updatedAt'
-        ).bind(id, String(payload.name || ''), String(payload.orderType || 'dine_in'), payload.active !== false ? 1 : 0, payload.isDefault ? 1 : 0, now),
+          'INSERT INTO Workflows (id, name, orderType, active, isDefault, storeId, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, orderType = excluded.orderType, active = excluded.active, isDefault = excluded.isDefault, updatedAt = excluded.updatedAt'
+        ).bind(id, String(payload.name || ''), String(payload.orderType || 'dine_in'), payload.active !== false ? 1 : 0, payload.isDefault ? 1 : 0, sid, now),
         env.DB.prepare('DELETE FROM WorkflowStepChecklists WHERE workflowStepId IN (SELECT id FROM WorkflowSteps WHERE workflowId = ?)').bind(id),
         env.DB.prepare('DELETE FROM WorkflowSteps WHERE workflowId = ?').bind(id),
       ];
@@ -1296,8 +1438,8 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         });
       });
       await env.DB.batch(stmts);
-      await bumpOrdersVersion(env, 'workflow', `Cập nhật quy trình: ${String(payload.name || '')}`);
-      return { ok: true, workflows: await getAllWorkflowsHydrated(env) };
+      await bumpOrdersVersion(env, 'workflow', `Cập nhật quy trình: ${String(payload.name || '')}`, sid);
+      return { ok: true, workflows: await getAllWorkflowsHydrated(env, sid) };
     }
 
     case 'saveAnnouncement': {
@@ -1305,25 +1447,29 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const now = nowIso();
       const id = String(payload.id || makeId('ann'));
       await env.DB.prepare(
-        'INSERT INTO Announcements (id, title, content, level, pinned, authorName, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, content = excluded.content, level = excluded.level, pinned = excluded.pinned, updatedAt = excluded.updatedAt'
+        'INSERT INTO Announcements (id, title, content, level, pinned, authorName, storeId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, content = excluded.content, level = excluded.level, pinned = excluded.pinned, updatedAt = excluded.updatedAt'
       )
-        .bind(id, String(payload.title || ''), String(payload.content || ''), String(payload.level || 'info'), payload.pinned ? 1 : 0, user.fullName, now, now)
+        .bind(id, String(payload.title || ''), String(payload.content || ''), String(payload.level || 'info'), payload.pinned ? 1 : 0, user.fullName, sid, now, now)
         .run();
       return { ok: true };
     }
     case 'deleteAnnouncement': {
       if (requireGeneral()) return requireGeneral()!;
-      await env.DB.prepare('DELETE FROM Announcements WHERE id = ?').bind(String(payload.id || '')).run();
+      await env.DB.prepare('DELETE FROM Announcements WHERE id = ? AND storeId = ?').bind(String(payload.id || ''), sid).run();
       return { ok: true };
     }
 
     case 'saveSettings': {
       if (requireGeneral()) return requireGeneral()!;
       const keys = ['storeName', 'tagline', 'currency', 'dailyReportHour', 'slaCheckMinutes', 'skipEmptyReports', 'bankCode', 'bankAccountNo', 'bankAccountName'];
+      const src = (payload.value && typeof payload.value === 'object' ? payload.value : payload) as JsonObj;
       for (const k of keys) {
-        if (payload[k] !== undefined) await setSetting(env, k, String(payload[k]));
+        if (src[k] !== undefined) await setSetting(env, storeKey(sid, k), String(src[k]));
       }
-      return { ok: true, settings: await getStoreConfig(env) };
+      if (src.storeName) {
+        await env.DB.prepare('UPDATE Stores SET name = ?, updatedAt = ? WHERE id = ?').bind(String(src.storeName), nowIso(), sid).run().catch(() => null);
+      }
+      return { ok: true, settings: await getStoreConfig(env, sid) };
     }
 
     case 'uploadFile': {
@@ -1363,41 +1509,43 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       return { ok: true, url: mediaUrl, fileId: mediaId, fileName };
     }
 
-    // Users & RBAC
+    // Users & RBAC (tách biệt theo quán sid)
     case 'createUser': {
       if (requireAdmin()) return requireAdmin()!;
       const now = nowIso();
       const id = makeId('usr');
       const email = String(payload.email || '').trim().toLowerCase();
+      if (!email) return { ok: false, error: 'Vui lòng nhập tài khoản đăng nhập.' };
+      const dup = await env.DB.prepare('SELECT id FROM Users WHERE lower(email) = ?').bind(email).first();
+      if (dup) return { ok: false, error: `Tài khoản "${email}" đã tồn tại trên hệ thống. Vui lòng chọn tên khác.` };
       const perms = (payload.permissions as { steps?: string[]; manageGeneral?: boolean; adminAccounts?: boolean }) || {};
       const stmts: D1PreparedStatement[] = [
-        env.DB.prepare('INSERT INTO Users (id, email, fullName, department, passwordHash, status, rolePreset, permManageGeneral, permAdminAccounts, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(id, email, String(payload.fullName || ''), String(payload.department || 'Nhân viên'), await hashPassword(env, String(payload.password || 'Staff@123')), String(payload.status || 'active'), String(payload.rolePreset || 'kitchen'), perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, now, now),
+        env.DB.prepare('INSERT INTO Users (id, email, fullName, department, passwordHash, status, rolePreset, permManageGeneral, permAdminAccounts, storeId, isSuperAdmin, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)')
+          .bind(id, email, String(payload.fullName || ''), String(payload.department || 'Nhân viên'), await hashPassword(env, String(payload.password || 'Staff@123')), String(payload.status || 'active'), String(payload.rolePreset || 'kitchen'), perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, sid, now, now),
       ];
       for (const st of perms.steps || []) stmts.push(env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, st));
       await env.DB.batch(stmts);
-      return { ok: true, users: await getAllUsersHydrated(env) };
+      return { ok: true, users: await getAllUsersHydrated(env, sid) };
     }
 
     case 'updateUserAccess': {
       if (requireAdmin()) return requireAdmin()!;
       const id = String(payload.userId || payload.id || '');
       const perms = (payload.permissions as { steps?: string[]; manageGeneral?: boolean; adminAccounts?: boolean }) || {};
-      const newPass = String(payload.password || '').trim();
+      const newPass = String(payload.password || payload.newPassword || '').trim();
       const newHash = newPass.length >= 6 ? await hashPassword(env, newPass) : null;
       const stmts: D1PreparedStatement[] = [
-        env.DB.prepare('UPDATE Users SET email = COALESCE(?, email), fullName = COALESCE(?, fullName), department = COALESCE(?, department), status = COALESCE(?, status), rolePreset = COALESCE(?, rolePreset), passwordHash = COALESCE(?, passwordHash), permManageGeneral = ?, permAdminAccounts = ?, updatedAt = ? WHERE id = ?')
-          .bind(payload.email ? String(payload.email).trim().toLowerCase() : null, payload.fullName || null, payload.department || null, payload.status || null, payload.rolePreset || null, newHash, perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, nowIso(), id),
+        env.DB.prepare('UPDATE Users SET email = COALESCE(?, email), fullName = COALESCE(?, fullName), department = COALESCE(?, department), status = COALESCE(?, status), rolePreset = COALESCE(?, rolePreset), passwordHash = COALESCE(?, passwordHash), permManageGeneral = ?, permAdminAccounts = ?, updatedAt = ? WHERE id = ? AND storeId = ?')
+          .bind(payload.email ? String(payload.email).trim().toLowerCase() : null, payload.fullName || null, payload.department || null, payload.status || null, payload.rolePreset || null, newHash, perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, nowIso(), id, sid),
         env.DB.prepare('DELETE FROM UserStepPermissions WHERE userId = ?').bind(id),
       ];
       for (const st of perms.steps || []) stmts.push(env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, st));
-      // Nếu chủ khóa / chuyển chờ duyệt / thu hồi toàn bộ quyền -> hủy phiên đăng nhập ngay lập tức
       const hasAnyPerm = Boolean(perms.manageGeneral || perms.adminAccounts || (perms.steps && perms.steps.length > 0));
       if ((payload.status && String(payload.status) !== 'active') || !hasAnyPerm) {
         stmts.push(env.DB.prepare('DELETE FROM Sessions WHERE userId = ?').bind(id));
       }
       await env.DB.batch(stmts);
-      return { ok: true, users: await getAllUsersHydrated(env) };
+      return { ok: true, users: await getAllUsersHydrated(env, sid) };
     }
 
     case 'deleteUser': {
@@ -1406,9 +1554,9 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       await env.DB.batch([
         env.DB.prepare('DELETE FROM UserStepPermissions WHERE userId = ?').bind(id),
         env.DB.prepare('DELETE FROM Sessions WHERE userId = ?').bind(id),
-        env.DB.prepare('DELETE FROM Users WHERE id = ?').bind(id),
+        env.DB.prepare('DELETE FROM Users WHERE id = ? AND storeId = ?').bind(id, sid),
       ]);
-      return { ok: true, users: await getAllUsersHydrated(env) };
+      return { ok: true, users: await getAllUsersHydrated(env, sid) };
     }
 
     // Web Push Notifications (PWA — iOS/Android/Desktop)
@@ -1425,10 +1573,11 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const deviceLabel = String(payload.deviceLabel || `${user.fullName}`).slice(0, 120);
       const now = nowIso();
       await env.DB.prepare(
-        `INSERT INTO PushSubscriptions (endpoint, userId, p256dh, auth, deviceLabel, notifyNewOrder, notifyStep, notifyIssue, notifyReport, createdAt, updatedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO PushSubscriptions (endpoint, userId, storeId, p256dh, auth, deviceLabel, notifyNewOrder, notifyStep, notifyIssue, notifyReport, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(endpoint) DO UPDATE SET
            userId = excluded.userId,
+           storeId = excluded.storeId,
            p256dh = excluded.p256dh,
            auth = excluded.auth,
            deviceLabel = excluded.deviceLabel,
@@ -1441,6 +1590,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         .bind(
           endpoint,
           user.id,
+          user.storeId,
           p256dh,
           auth,
           deviceLabel,
@@ -1466,8 +1616,8 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
     case 'listPushSubscriptions': {
       await ensurePushTable(env);
       const { results } = await env.DB.prepare(
-        'SELECT endpoint, userId, deviceLabel, notifyNewOrder, notifyStep, notifyIssue, notifyReport, createdAt, updatedAt FROM PushSubscriptions ORDER BY updatedAt DESC'
-      ).all<JsonObj>();
+        'SELECT endpoint, userId, deviceLabel, notifyNewOrder, notifyStep, notifyIssue, notifyReport, createdAt, updatedAt FROM PushSubscriptions WHERE storeId = ? ORDER BY updatedAt DESC'
+      ).bind(sid).all<JsonObj>();
       return {
         ok: true,
         vapidPublicKey: env.VAPID_PUBLIC_KEY || '',
@@ -1509,6 +1659,171 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       if (sentCount > 0) return { ok: true, sentCount };
       const firstErr = results.find((r) => !r.ok)?.error;
       return { ok: false, error: firstErr || 'Không gửi được thông báo tới thiết bị nào.' };
+    }
+
+    // Super Admin — Quản lý nhiều quán (Multi-Tenant SaaS)
+    case 'listStores': {
+      if (requireSuper()) return requireSuper()!;
+      const [storesRes, uCntRes, mCntRes, oCntRes, tCntRes] = await Promise.all([
+        env.DB.prepare('SELECT * FROM Stores ORDER BY createdAt ASC').all<JsonObj>(),
+        env.DB.prepare('SELECT storeId, COUNT(*) AS c FROM Users GROUP BY storeId').all<{ storeId: string; c: number }>(),
+        env.DB.prepare('SELECT storeId, COUNT(*) AS c FROM MenuItems GROUP BY storeId').all<{ storeId: string; c: number }>(),
+        env.DB.prepare('SELECT storeId, COUNT(*) AS c FROM Orders GROUP BY storeId').all<{ storeId: string; c: number }>(),
+        env.DB.prepare('SELECT storeId, COUNT(*) AS c FROM Tables GROUP BY storeId').all<{ storeId: string; c: number }>(),
+      ]);
+      const toMap = (rows: { storeId: string; c: number }[]) => new Map(rows.map((r) => [String(r.storeId || DEFAULT_STORE_ID), Number(r.c || 0)]));
+      const uM = toMap(uCntRes.results);
+      const mM = toMap(mCntRes.results);
+      const oM = toMap(oCntRes.results);
+      const tM = toMap(tCntRes.results);
+      return {
+        ok: true,
+        stores: storesRes.results.map((s) => {
+          const id = String(s.id);
+          return {
+            id,
+            slug: String(s.slug),
+            name: String(s.name),
+            ownerName: String(s.ownerName || ''),
+            ownerPhone: String(s.ownerPhone || ''),
+            status: String(s.status || 'active'),
+            plan: String(s.plan || 'pro'),
+            expiresAt: String(s.expiresAt || ''),
+            createdAt: String(s.createdAt || ''),
+            updatedAt: String(s.updatedAt || ''),
+            counts: {
+              users: uM.get(id) || 0,
+              menu: mM.get(id) || 0,
+              orders: oM.get(id) || 0,
+              tables: tM.get(id) || 0,
+            },
+          };
+        }),
+      };
+    }
+
+    case 'createStore': {
+      if (requireSuper()) return requireSuper()!;
+      const name = String(payload.name || '').trim();
+      const rawSlug = String(payload.slug || name)
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      const ownerUsername = String(payload.ownerUsername || '').trim().toLowerCase();
+      const ownerPassword = String(payload.ownerPassword || '123456').trim();
+      if (!name) return { ok: false, error: 'Vui lòng nhập tên quán.' };
+      if (!rawSlug || rawSlug === 'default') return { ok: false, error: 'Mã đường dẫn (slug) quán không hợp lệ.' };
+      if (!ownerUsername) return { ok: false, error: 'Vui lòng nhập tài khoản đăng nhập cho chủ quán.' };
+      if (ownerPassword.length < 6) return { ok: false, error: 'Mật khẩu chủ quán tối thiểu 6 ký tự.' };
+
+      const dupSlug = await env.DB.prepare('SELECT id FROM Stores WHERE lower(slug) = ?').bind(rawSlug).first();
+      if (dupSlug) return { ok: false, error: `Mã quán "${rawSlug}" đã tồn tại. Vui lòng chọn mã khác.` };
+      const dupUser = await env.DB.prepare('SELECT id FROM Users WHERE lower(email) = ?').bind(ownerUsername).first();
+      if (dupUser) return { ok: false, error: `Tài khoản "${ownerUsername}" đã tồn tại. Vui lòng chọn tên đăng nhập khác.` };
+
+      const now = nowIso();
+      const newStoreId = makeId('st');
+      const ownerId = makeId('usr');
+      const wfDiId = makeId('wf_di');
+      const wfTaId = makeId('wf_ta');
+      const ownerPassHash = await hashPassword(env, ownerPassword);
+      const shortPrefix = newStoreId.slice(-4).toUpperCase();
+
+      const stmts: D1PreparedStatement[] = [
+        env.DB.prepare(
+          'INSERT INTO Stores (id, slug, name, ownerName, ownerPhone, status, plan, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).bind(
+          newStoreId,
+          rawSlug,
+          name,
+          String(payload.ownerName || `Chủ ${name}`),
+          String(payload.ownerPhone || ''),
+          'active',
+          String(payload.plan || 'pro'),
+          String(payload.expiresAt || ''),
+          now,
+          now
+        ),
+        env.DB.prepare(
+          'INSERT INTO Users (id, email, fullName, department, passwordHash, status, rolePreset, permManageGeneral, permAdminAccounts, storeId, isSuperAdmin, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, ?, 0, ?, ?)'
+        ).bind(ownerId, ownerUsername, String(payload.ownerName || `Chủ ${name}`), 'Chủ quán', ownerPassHash, 'active', 'manager', newStoreId, now, now),
+        env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), ownerId, 'receive'),
+        env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), ownerId, 'kitchen'),
+        env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), ownerId, 'payment'),
+        // Quy trình mặc định riêng cho quán mới
+        env.DB.prepare('INSERT INTO Workflows (id, name, orderType, active, isDefault, storeId, updatedAt) VALUES (?, ?, ?, 1, 1, ?, ?)').bind(wfDiId, 'Tại bàn', 'dine_in', newStoreId, now),
+        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 1, 1, 5)').bind(makeId('wfs'), wfDiId, 'receive', 'Xác nhận đơn'),
+        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 2, 1, 15)').bind(makeId('wfs'), wfDiId, 'kitchen', 'Bếp / Pha chế'),
+        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 3, 1, 10)').bind(makeId('wfs'), wfDiId, 'payment', 'Thanh toán'),
+        env.DB.prepare('INSERT INTO Workflows (id, name, orderType, active, isDefault, storeId, updatedAt) VALUES (?, ?, ?, 1, 0, ?, ?)').bind(wfTaId, 'Mang đi', 'takeaway', newStoreId, now),
+        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 1, 1, 5)').bind(makeId('wfs'), wfTaId, 'receive', 'Xác nhận đơn'),
+        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 2, 1, 15)').bind(makeId('wfs'), wfTaId, 'kitchen', 'Bếp / Pha chế'),
+        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 3, 1, 10)').bind(makeId('wfs'), wfTaId, 'payment', 'Thanh toán'),
+        // 2 loại thực đơn mặc định & 3 bàn mẫu riêng biệt
+        env.DB.prepare('INSERT INTO MenuCategories (id, name, sortOrder, description, storeId, updatedAt) VALUES (?, ?, 1, ?, ?, ?)').bind(makeId('cat'), 'Đồ uống', 'Trà, cà phê, nước ngọt', newStoreId, now),
+        env.DB.prepare('INSERT INTO MenuCategories (id, name, sortOrder, description, storeId, updatedAt) VALUES (?, ?, 2, ?, ?, ?)').bind(makeId('cat'), 'Món chính', 'Món ăn chính của quán', newStoreId, now),
+        env.DB.prepare('INSERT INTO Tables (id, code, name, area, capacity, status, activeOrderId, storeId, updatedAt) VALUES (?, ?, ?, ?, 4, ?, ?, ?, ?)').bind(makeId('tbl'), `${shortPrefix}-B01`, 'Bàn 01', 'Tầng 1', 'available', '', newStoreId, now),
+        env.DB.prepare('INSERT INTO Tables (id, code, name, area, capacity, status, activeOrderId, storeId, updatedAt) VALUES (?, ?, ?, ?, 4, ?, ?, ?, ?)').bind(makeId('tbl'), `${shortPrefix}-B02`, 'Bàn 02', 'Tầng 1', 'available', '', newStoreId, now),
+        env.DB.prepare('INSERT INTO Tables (id, code, name, area, capacity, status, activeOrderId, storeId, updatedAt) VALUES (?, ?, ?, ?, 6, ?, ?, ?, ?)').bind(makeId('tbl'), `${shortPrefix}-B03`, 'Bàn 03', 'Tầng 1', 'available', '', newStoreId, now),
+      ];
+      await env.DB.batch(stmts);
+      await setSetting(env, storeKey(newStoreId, 'storeName'), name);
+      return {
+        ok: true,
+        store: { id: newStoreId, slug: rawSlug, name, ownerUsername, ownerPassword },
+      };
+    }
+
+    case 'updateStore': {
+      if (requireSuper()) return requireSuper()!;
+      const id = String(payload.id || '');
+      if (!id) return { ok: false, error: 'Thiếu mã quán.' };
+      await env.DB.prepare(
+        'UPDATE Stores SET name = COALESCE(?, name), ownerName = COALESCE(?, ownerName), ownerPhone = COALESCE(?, ownerPhone), status = COALESCE(?, status), plan = COALESCE(?, plan), expiresAt = COALESCE(?, expiresAt), updatedAt = ? WHERE id = ?'
+      )
+        .bind(
+          payload.name ?? null,
+          payload.ownerName ?? null,
+          payload.ownerPhone ?? null,
+          payload.status ?? null,
+          payload.plan ?? null,
+          payload.expiresAt !== undefined ? String(payload.expiresAt) : null,
+          nowIso(),
+          id
+        )
+        .run();
+      if (payload.name) await setSetting(env, storeKey(id, 'storeName'), String(payload.name));
+      // Nếu khóa quán -> hủy toàn bộ phiên đăng nhập của nhân viên quán đó (trừ Super Admin)
+      if (payload.status && String(payload.status) !== 'active') {
+        await env.DB.prepare('DELETE FROM Sessions WHERE userId IN (SELECT id FROM Users WHERE storeId = ? AND isSuperAdmin = 0)').bind(id).run();
+      }
+      return { ok: true };
+    }
+
+    case 'deleteStore': {
+      if (requireSuper()) return requireSuper()!;
+      const id = String(payload.id || '');
+      if (!id || id === DEFAULT_STORE_ID) return { ok: false, error: 'Không thể xóa quán mặc định của hệ thống.' };
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM Sessions WHERE userId IN (SELECT id FROM Users WHERE storeId = ? AND isSuperAdmin = 0)').bind(id),
+        env.DB.prepare('DELETE FROM UserStepPermissions WHERE userId IN (SELECT id FROM Users WHERE storeId = ? AND isSuperAdmin = 0)').bind(id),
+        env.DB.prepare('DELETE FROM Users WHERE storeId = ? AND isSuperAdmin = 0').bind(id),
+        env.DB.prepare('DELETE FROM PushSubscriptions WHERE storeId = ?').bind(id),
+        env.DB.prepare('DELETE FROM Tables WHERE storeId = ?').bind(id),
+        env.DB.prepare('DELETE FROM MenuItems WHERE storeId = ?').bind(id),
+        env.DB.prepare('DELETE FROM MenuCategories WHERE storeId = ?').bind(id),
+        env.DB.prepare('DELETE FROM Workflows WHERE storeId = ?').bind(id),
+        env.DB.prepare('DELETE FROM Orders WHERE storeId = ?').bind(id),
+        env.DB.prepare('DELETE FROM Documents WHERE storeId = ?').bind(id),
+        env.DB.prepare('DELETE FROM Announcements WHERE storeId = ?').bind(id),
+        env.DB.prepare('DELETE FROM AuditLogs WHERE storeId = ?').bind(id),
+        env.DB.prepare('DELETE FROM Settings WHERE key LIKE ?').bind(`s_${id}::%`),
+        env.DB.prepare('DELETE FROM Stores WHERE id = ?').bind(id),
+      ]);
+      return { ok: true };
     }
 
     case 'getSystemUsage': {

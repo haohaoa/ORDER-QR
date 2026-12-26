@@ -13,9 +13,30 @@ export interface User {
   department: string;
   status: 'pending' | 'active' | 'locked';
   rolePreset: RolePreset;
+  storeId?: string;
+  isSuperAdmin?: boolean;
   permissions: UserPermissions;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface StoreItem {
+  id: string;
+  slug: string;
+  name: string;
+  ownerName: string;
+  ownerPhone: string;
+  status: 'active' | 'locked';
+  plan: string;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+  counts?: {
+    users: number;
+    menu: number;
+    orders: number;
+    tables: number;
+  };
 }
 
 export interface TableItem {
@@ -177,6 +198,8 @@ export interface PushSubscriptionItem {
 }
 
 export interface StoreSettings {
+  storeId?: string;
+  storeSlug?: string;
   storeName: string;
   tagline: string;
   currency: string;
@@ -200,6 +223,7 @@ export type AppTab =
   | 'accounts'
   | 'notifications'
   | 'quota'
+  | 'stores'
   | 'backup';
 
 export const ROLE_PRESETS: Record<Exclude<RolePreset, 'custom'>, { label: string; desc: string; permissions: UserPermissions }> = {

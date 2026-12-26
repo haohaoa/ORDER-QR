@@ -17,6 +17,54 @@ declare global {
 }
 
 const TOKEN_KEY = 'orderqr_session_token';
+const ACTIVE_STORE_KEY = 'orderqr_super_active_store';
+const ACTIVE_STORE_NAME_KEY = 'orderqr_super_active_store_name';
+
+export function getActiveStoreId(): string {
+  try {
+    return localStorage.getItem(ACTIVE_STORE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function getActiveStoreName(): string {
+  try {
+    return localStorage.getItem(ACTIVE_STORE_NAME_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setActiveStore(storeId: string, storeName = ''): void {
+  try {
+    if (storeId) {
+      localStorage.setItem(ACTIVE_STORE_KEY, storeId);
+      localStorage.setItem(ACTIVE_STORE_NAME_KEY, storeName || storeId);
+    } else {
+      localStorage.removeItem(ACTIVE_STORE_KEY);
+      localStorage.removeItem(ACTIVE_STORE_NAME_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function getGuestStoreSlugFromUrl(): string {
+  try {
+    return (new URLSearchParams(window.location.search).get('store') || '').trim().toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+const PUBLIC_STORE_ACTIONS = new Set([
+  'getPublicData',
+  'getTableOrders',
+  'createGuestOrder',
+  'guestCallStaff',
+  'cancelGuestOrderItem',
+]);
 
 /**
  * Các action chỉ đọc (không khóa màn hình chặn thao tác)
@@ -31,6 +79,7 @@ const READ_ACTIONS = new Set([
   'getVapidPublicKey',
   'listPushSubscriptions',
   'getSystemUsage',
+  'listStores',
   'listUsers',
   'authMe',
 ]);
@@ -74,6 +123,9 @@ const ACTION_LABELS: Record<string, string> = {
   savePushSubscription: 'Đang bật thông báo điện thoại...',
   deletePushSubscription: 'Đang tắt thông báo thiết bị...',
   sendTestPush: 'Đang gửi thông báo thử...',
+  createStore: 'Đang tạo quán mới & khởi tạo dữ liệu...',
+  updateStore: 'Đang cập nhật thông tin quán...',
+  deleteStore: 'Đang xóa quán...',
   exportBackupJson: 'Đang chuẩn bị dữ liệu sao lưu...',
   importBackupJson: 'Đang khôi phục toàn bộ dữ liệu...',
 };
@@ -156,6 +208,18 @@ export async function apiRequest<T = any>(
   }
 
   const token = getSavedToken();
+  const mergedPayload: Record<string, any> = { ...payload };
+  if (PUBLIC_STORE_ACTIONS.has(action)) {
+    const slug = getGuestStoreSlugFromUrl();
+    if (slug && !mergedPayload.storeSlug && !mergedPayload.storeId) {
+      mergedPayload.storeSlug = slug;
+    }
+  } else if (action !== 'authLogin' && action !== 'authLogout' && action !== 'authMe') {
+    const activeStoreId = getActiveStoreId();
+    if (activeStoreId && !mergedPayload.__storeId) {
+      mergedPayload.__storeId = activeStoreId;
+    }
+  }
 
   const execute = async (): Promise<any> => {
     const cfApiUrl = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL || '';
@@ -164,7 +228,7 @@ export async function apiRequest<T = any>(
         const resp = await fetch(cfApiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action, payload, token }),
+          body: JSON.stringify({ action, payload: mergedPayload, token }),
         });
         const data = await resp.json();
         return data;

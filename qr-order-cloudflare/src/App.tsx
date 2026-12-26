@@ -18,8 +18,17 @@ import { OrdersTab } from './components/tabs/OrdersTab';
 import { TablesTab } from './components/tabs/TablesTab';
 import { PushNotificationsTab } from './components/tabs/PushNotificationsTab';
 import { QuotaTab } from './components/tabs/QuotaTab';
+import { StoresTab } from './components/tabs/StoresTab';
 import { WorkflowsTab } from './components/tabs/WorkflowsTab';
-import { apiRequest, getSavedToken, setSavedToken } from './services/api';
+import {
+  apiRequest,
+  getActiveStoreId,
+  getActiveStoreName,
+  getGuestStoreSlugFromUrl,
+  getSavedToken,
+  setActiveStore,
+  setSavedToken,
+} from './services/api';
 import type {
   Announcement,
   AppTab,
@@ -29,6 +38,7 @@ import type {
   MenuItem,
   Order,
   PushSubscriptionItem,
+  StoreItem,
   StoreSettings,
   TableItem,
   User,
@@ -92,6 +102,7 @@ function getTabFromUrl(urlStr?: string): AppTab | null {
       'audit',
       'accounts',
       'notifications',
+      'stores',
       'quota',
       'backup',
     ];
@@ -112,12 +123,14 @@ const MainApp: React.FC = () => {
   ).current;
 
   const [view, setView] = useState<'booting' | 'guest' | 'login' | 'staff'>(() => {
-    if (getTableParam()) return 'guest';
+    if (getTableParam() || getGuestStoreSlugFromUrl()) return 'guest';
     // Nếu đã có bộ nhớ tạm nhân viên + token -> vào THẲNG màn hình làm việc (0ms), đồng bộ ngầm bên dưới!
     if (initialStaffCache?.user && getSavedToken()) return 'staff';
     if (getSavedToken()) return 'booting';
     return 'guest';
   });
+  const [superStoreId, setSuperStoreId] = useState<string>(() => getActiveStoreId());
+  const [superStoreName, setSuperStoreName] = useState<string>(() => getActiveStoreName());
   const [user, setUser] = useState<User | null>(() => initialStaffCache?.user || null);
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     const urlTab = getTabFromUrl();
@@ -536,9 +549,28 @@ const MainApp: React.FC = () => {
   const handleLogout = async () => {
     await apiRequest('authLogout');
     setSavedToken('');
+    setActiveStore('', '');
+    setSuperStoreId('');
+    setSuperStoreName('');
     removeCache(CACHE_KEYS.STAFF_WORKSPACE);
     setUser(null);
     setView('login');
+  };
+
+  const handleEnterStore = (store: StoreItem) => {
+    const nextId = store.id === 'store_default' ? '' : store.id;
+    setActiveStore(nextId, nextId ? store.name : '');
+    setSuperStoreId(nextId);
+    setSuperStoreName(nextId ? store.name : '');
+    removeCache(CACHE_KEYS.STAFF_WORKSPACE);
+    setOrders([]);
+    setTables([]);
+    setMenu([]);
+    setCategories([]);
+    setUsers([]);
+    setActiveTab('dashboard');
+    void loadInitial();
+    toast(`Đang quản lý quán "${store.name}"`, 'success');
   };
 
   if (view === 'booting') {
@@ -574,6 +606,41 @@ const MainApp: React.FC = () => {
       onToggleBell={handleToggleBell}
       storeName={settings?.storeName || 'OrderQR Bistro'}
     >
+      {user.isSuperAdmin && superStoreId && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+          <span>
+            🏪 Đang quản lý quán: <b>{superStoreName || settings?.storeName || superStoreId}</b> (dữ liệu hoàn toàn tách biệt với quán khác)
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => handleSelectTab('stores')}
+              className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+            >
+              Đổi quán
+            </button>
+            <button
+              onClick={() =>
+                handleEnterStore({
+                  id: 'store_default',
+                  slug: 'default',
+                  name: 'OrderQR Bistro',
+                  ownerName: '',
+                  ownerPhone: '',
+                  status: 'active',
+                  plan: 'pro',
+                  expiresAt: '',
+                  createdAt: '',
+                  updatedAt: '',
+                })
+              }
+              className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-600 cursor-pointer"
+            >
+              Về quán gốc
+            </button>
+          </div>
+        </div>
+      )}
+
       {noPermissions && (
         <div className="mb-5 flex items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
           <Lock className="h-5 w-5 shrink-0 text-amber-600" />
@@ -659,6 +726,12 @@ const MainApp: React.FC = () => {
               vapidPublicKey={vapidPublicKey}
               subscriptions={pushSubscriptions}
               onRefresh={() => loadTab('notifications')}
+            />
+          )}
+          {activeTab === 'stores' && user.isSuperAdmin && (
+            <StoresTab
+              activeStoreId={superStoreId || user.storeId || 'store_default'}
+              onEnterStore={handleEnterStore}
             />
           )}
           {activeTab === 'quota' && user.permissions.manageGeneral && <QuotaTab />}

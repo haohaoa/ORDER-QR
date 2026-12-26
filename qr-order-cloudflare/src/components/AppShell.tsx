@@ -15,6 +15,7 @@ import {
   QrCode,
   RefreshCw,
   Shield,
+  Store,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ interface NavItem {
   requireAdminOrManager?: boolean;
   requireGeneral?: boolean;
   requireAccountAdmin?: boolean;
+  requireSuperAdmin?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -41,6 +43,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'audit', label: 'Nhật ký hệ thống', icon: History, requireAdminOrManager: true },
   { id: 'accounts', label: 'Tài khoản & Quyền', icon: Shield, requireAccountAdmin: true },
   { id: 'notifications', label: 'Thông báo điện thoại', icon: Bell },
+  { id: 'stores', label: 'Quản lý Quán', icon: Store, requireSuperAdmin: true },
   { id: 'quota', label: 'Hạn mức', icon: Activity, requireGeneral: true },
   { id: 'backup', label: 'Sao lưu Excel', icon: DatabaseBackup, requireGeneral: true },
 ];
@@ -76,11 +79,12 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
 
-  const isManagerOrAdmin = Boolean(user.permissions.manageGeneral || user.permissions.adminAccounts);
+  const isManagerOrAdmin = Boolean(user.permissions.manageGeneral || user.permissions.adminAccounts || user.isSuperAdmin);
   const visibleItems = NAV_ITEMS.filter((item) => {
+    if (item.requireSuperAdmin && !user.isSuperAdmin) return false;
     if (item.requireAdminOrManager && !isManagerOrAdmin) return false;
-    if (item.requireGeneral && !user.permissions.manageGeneral) return false;
-    if (item.requireAccountAdmin && !user.permissions.adminAccounts) return false;
+    if (item.requireGeneral && !user.permissions.manageGeneral && !user.isSuperAdmin) return false;
+    if (item.requireAccountAdmin && !user.permissions.adminAccounts && !user.isSuperAdmin) return false;
     return true;
   });
 
@@ -94,6 +98,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     audit: 'Nhật ký',
     accounts: 'Tài khoản',
     notifications: 'Thông báo',
+    stores: 'Các quán',
     quota: 'Hạn mức',
     backup: 'Sao lưu',
   };

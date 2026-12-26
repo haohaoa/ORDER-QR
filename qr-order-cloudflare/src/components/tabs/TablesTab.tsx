@@ -270,7 +270,8 @@ export const TablesTab: React.FC<TablesTabProps> = ({
   const openQr = async (table: TableItem, e: React.MouseEvent) => {
     e.stopPropagation();
     const rawBase = String(appUrl || window.__GAS_APP_URL__ || window.location.href).split('?')[0];
-    const url = `${rawBase}?table=${encodeURIComponent(String(table.code ?? ''))}`;
+    const storeSlug = settings?.storeSlug && settings.storeSlug !== 'default' ? `store=${encodeURIComponent(settings.storeSlug)}&` : '';
+    const url = `${rawBase}?${storeSlug}table=${encodeURIComponent(String(table.code ?? ''))}`;
     const dataUrl = await QRCode.toDataURL(url, { width: 320, margin: 2 });
     setQrModal({ table, url, dataUrl });
   };
@@ -288,7 +289,8 @@ export const TablesTab: React.FC<TablesTabProps> = ({
     );
     const generated = await Promise.all(
       sorted.map(async (table) => {
-        const url = `${rawBase}?table=${encodeURIComponent(String(table.code ?? ''))}`;
+        const storeSlug = settings?.storeSlug && settings.storeSlug !== 'default' ? `store=${encodeURIComponent(settings.storeSlug)}&` : '';
+        const url = `${rawBase}?${storeSlug}table=${encodeURIComponent(String(table.code ?? ''))}`;
         const dataUrl = await QRCode.toDataURL(url, { width: 360, margin: 1 });
         return { table, url, dataUrl };
       })
