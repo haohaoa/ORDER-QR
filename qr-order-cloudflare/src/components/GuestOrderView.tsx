@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   BellRing,
@@ -10,7 +10,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  ShoppingBag,
   ShoppingCart,
   Sparkles,
   Trash2,
@@ -86,6 +85,55 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
+
+  // Floating Cart Bubble & Fly-to-cart animation
+  const cartBubbleRef = useRef<HTMLButtonElement | null>(null);
+  const [cartPulse, setCartPulse] = useState(0);
+  const [flyItems, setFlyItems] = useState<
+    {
+      id: number;
+      imgUrl: string;
+      name: string;
+      startX: number;
+      startY: number;
+      endX: number;
+      endY: number;
+      midX: number;
+      midY: number;
+    }[]
+  >([]);
+  const flySeqRef = useRef(0);
+
+  const triggerFlyToCart = (item: MenuItem, sourceEl?: HTMLElement | null) => {
+    const bubble = cartBubbleRef.current;
+    if (!bubble) {
+      setCartPulse((p) => p + 1);
+      return;
+    }
+    const targetRect = bubble.getBoundingClientRect();
+    const endX = targetRect.left + targetRect.width / 2;
+    const endY = targetRect.top + targetRect.height / 2;
+
+    const cardImg = sourceEl?.closest('[data-dish-card="true"]')?.querySelector('img');
+    const srcRect = (cardImg || sourceEl)?.getBoundingClientRect();
+    const startX = srcRect ? srcRect.left + srcRect.width / 2 : window.innerWidth / 2;
+    const startY = srcRect ? srcRect.top + srcRect.height / 2 : window.innerHeight / 2;
+
+    const rawImg = item.images?.[0] || item.imageUrl || '';
+    const imgUrl = rawImg ? normalizeDriveImageUrl(rawImg) : '';
+    const id = ++flySeqRef.current;
+    const midX = (startX + endX) / 2;
+    const midY = Math.min(startY, endY) - 90;
+
+    setFlyItems((prev) => [...prev, { id, imgUrl, name: item.name, startX, startY, endX, endY, midX, midY }]);
+
+    window.setTimeout(() => {
+      setCartPulse((p) => p + 1);
+    }, 460);
+    window.setTimeout(() => {
+      setFlyItems((prev) => prev.filter((f) => f.id !== id));
+    }, 560);
+  };
 
   // Dish Option Modal
   const [activeItem, setActiveItem] = useState<MenuItem | null>(null);
@@ -219,7 +267,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
     return activeItem.price + extra;
   }, [activeItem, chosenOpts]);
 
-  const addFromModal = () => {
+  const addFromModal = (e?: React.MouseEvent<HTMLButtonElement>) => {
     if (!activeItem) return;
     // Bắt buộc chọn 1 đối với nhóm single (VD: Size)
     for (const g of activeItem.options || []) {
@@ -228,6 +276,9 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
         return;
       }
     }
+    const addedItem = activeItem;
+    const modalEl = e?.currentTarget?.closest('[data-fm-modal="true"]') as HTMLElement | null;
+    const modalImg = modalEl?.querySelector('img') as HTMLElement | null;
     const selectedOptions = Object.values(chosenOpts).flat();
     const key = `${activeItem.id}::${selectedOptions.join('|')}::${itemNote.trim()}`;
     setCart((prev) => {
@@ -249,11 +300,12 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
         },
       ];
     });
+    triggerFlyToCart(addedItem, modalImg || e?.currentTarget || null);
     toast(`Đã thêm ${modalQty}x "${activeItem.name}" vào giỏ`, 'success');
     setActiveItem(null);
   };
 
-  const quickAdd = (item: MenuItem) => {
+  const quickAdd = (item: MenuItem, e?: React.MouseEvent<HTMLButtonElement>) => {
     if (!item.available) return;
     if (item.options && item.options.length > 0) {
       openOptionModal(item);
@@ -265,7 +317,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
       if (ex) return prev.map((c) => (c.key === key ? { ...c, quantity: c.quantity + 1 } : c));
       return [...prev, { key, item, quantity: 1, unitPrice: item.price, selectedOptions: [], note: '' }];
     });
-    toast(`Đã thêm "${item.name}" vào giỏ`, 'success');
+    triggerFlyToCart(item, e?.currentTarget || null);
   };
 
   const updateCartQtyByItem = (itemId: string, delta: number) => {
@@ -460,21 +512,6 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
-              onClick={() => setCartOpen(true)}
-              aria-label="Giỏ hàng"
-              title="Giỏ hàng"
-              className="relative inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300 transition cursor-pointer shadow-xs"
-            >
-              <ShoppingCart className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Giỏ hàng</span>
-              {cartCount > 0 && (
-                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-slate-900 px-1 text-[10px] font-bold text-white">
-                  {cartCount}
-                </span>
-              )}
-            </button>
-
-            <button
               onClick={() => {
                 setOrdersOpen(true);
                 void loadTableOrdersOnly(selectedTableCode);
@@ -647,6 +684,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                     return (
                       <div
                         key={item.id}
+                        data-dish-card="true"
                         className={`group flex flex-col overflow-hidden rounded-xl sm:rounded-2xl border bg-white shadow-xs transition-shadow hover:shadow-md ${qtyInCart > 0 ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'
                           } ${!item.available ? 'opacity-65' : ''}`}
                       >
@@ -703,7 +741,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                                   {qtyInCart}
                                 </span>
                                 <button
-                                  onClick={() => quickAdd(item)}
+                                  onClick={(e) => quickAdd(item, e)}
                                   className="flex h-6 w-6 sm:h-8 sm:w-8 items-center justify-center rounded-md sm:rounded-lg bg-slate-900 text-white hover:bg-amber-600 cursor-pointer"
                                 >
                                   <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
@@ -712,7 +750,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                             ) : (
                               <button
                                 disabled={!item.available}
-                                onClick={() => quickAdd(item)}
+                                onClick={(e) => quickAdd(item, e)}
                                 className="inline-flex items-center gap-0.5 rounded-lg sm:rounded-xl bg-slate-900 px-2 py-1 sm:px-3.5 sm:py-2 text-[10px] sm:text-xs font-bold text-white transition hover:bg-amber-600 disabled:bg-slate-200 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed"
                               >
                                 <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
@@ -731,34 +769,72 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
         )}
       </main>
 
-      {/* Slim Sticky Bottom Cart Bar — nổi gọn hiện đại, chừa thanh Home iPhone */}
-      <div className="fixed bottom-[max(10px,env(safe-area-inset-bottom))] left-3 right-3 z-30 mx-auto max-w-lg">
-        <button
-          onClick={() => setCartOpen(true)}
-          className={`flex w-full items-center justify-between rounded-2xl px-4 py-3 shadow-[0_8px_28px_rgba(15,23,42,0.14)] transition-colors duration-200 cursor-pointer ${cartCount > 0
-            ? 'bg-slate-900 text-white hover:bg-slate-800'
-            : 'bg-white text-slate-800 border border-slate-200/90 hover:bg-slate-50'
-            }`}
-        >
-          <div className="flex items-center gap-2.5">
-            <span
-              className={`flex h-6 min-w-[24px] items-center justify-center rounded-lg px-1.5 text-[11px] font-extrabold ${cartCount > 0 ? 'bg-amber-400 text-slate-950' : 'bg-slate-100 text-slate-600'
-                }`}
-            >
-              {cartCount}
-            </span>
-            <span className="text-xs sm:text-sm font-bold">
-              {cartCount > 0 ? 'Xem giỏ hàng & Gửi đơn' : 'Giỏ hàng trống'}
-            </span>
-          </div>
-          <div
-            className={`flex items-center gap-1.5 text-sm font-extrabold ${cartCount > 0 ? 'text-amber-400' : 'text-slate-400'
-              }`}
+      {/* Floating Cart Bubble (kiểu bong bóng chat — gọn, nổi góc phải) */}
+      <div className="fixed right-4 bottom-[max(16px,env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-1.5">
+        {cartCount > 0 && (
+          <motion.span
+            key={`price-${cartTotal}`}
+            initial={{ opacity: 0, y: 6, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            className="pointer-events-none rounded-full bg-slate-900/95 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-400 shadow-lg border border-amber-400/20"
           >
-            {cartCount > 0 ? formatVnd(cartTotal) : '0 ₫'}
-            <ShoppingBag className="h-3.5 w-3.5" />
-          </div>
-        </button>
+            {formatVnd(cartTotal)}
+          </motion.span>
+        )}
+        <motion.button
+          ref={cartBubbleRef}
+          key={cartPulse}
+          initial={cartPulse > 0 ? { scale: 1 } : false}
+          animate={cartPulse > 0 ? { scale: [1, 1.24, 0.92, 1.06, 1] } : { scale: 1 }}
+          transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+          onClick={() => setCartOpen(true)}
+          aria-label={cartCount > 0 ? `Giỏ hàng (${cartCount} món)` : 'Giỏ hàng trống'}
+          title={cartCount > 0 ? `Xem giỏ hàng (${cartCount} món)` : 'Giỏ hàng trống'}
+          className={`relative flex h-14 w-14 sm:h-[60px] sm:w-[60px] items-center justify-center rounded-full shadow-[0_10px_30px_rgba(15,23,42,0.28)] transition-colors duration-200 cursor-pointer active:scale-95 ${
+            cartCount > 0
+              ? 'bg-slate-900 text-amber-400 ring-2 ring-amber-400/50 hover:bg-slate-800'
+              : 'bg-white text-slate-800 border border-slate-200/90 hover:bg-slate-50'
+          }`}
+        >
+          <ShoppingCart className="h-6 w-6 sm:h-6 sm:w-6" />
+          <span
+            className={`absolute -right-1 -top-1 flex h-6 min-w-[24px] items-center justify-center rounded-full px-1.5 text-[11px] font-extrabold shadow-md transition-colors ${
+              cartCount > 0
+                ? 'bg-amber-400 text-slate-950 ring-2 ring-white'
+                : 'bg-slate-200 text-slate-600 ring-2 ring-white'
+            }`}
+          >
+            {cartCount}
+          </span>
+        </motion.button>
+      </div>
+
+      {/* Hiệu ứng món thu nhỏ bay vào bóng bóng giỏ hàng */}
+      <div className="pointer-events-none fixed inset-0 z-[70] overflow-hidden">
+        {flyItems.map((f) => (
+          <motion.div
+            key={f.id}
+            initial={{ x: f.startX - 24, y: f.startY - 24, scale: 1.05, opacity: 1 }}
+            animate={{
+              x: [f.startX - 24, f.midX - 24, f.endX - 24],
+              y: [f.startY - 24, f.midY - 24, f.endY - 24],
+              scale: [1.05, 0.78, 0.24],
+              opacity: [1, 1, 0.35],
+            }}
+            transition={{
+              duration: 0.5,
+              times: [0, 0.45, 1],
+              ease: [0.22, 1, 0.36, 1],
+            }}
+            className="fixed left-0 top-0 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border-2 border-amber-400 bg-white shadow-2xl"
+          >
+            {f.imgUrl ? (
+              <img src={f.imgUrl} alt={f.name} className="h-full w-full object-cover" />
+            ) : (
+              <UtensilsCrossed className="h-5 w-5 text-amber-600" />
+            )}
+          </motion.div>
+        ))}
       </div>
 
       {/* Dish Detail & Option Modal */}
@@ -877,7 +953,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                   </button>
                 </div>
                 <button
-                  onClick={addFromModal}
+                  onClick={(e) => addFromModal(e)}
                   className="flex-1 rounded-xl bg-slate-900 py-3 text-sm font-bold text-white hover:bg-amber-600 transition cursor-pointer"
                 >
                   Thêm vào giỏ — {formatVnd(modalUnitPrice * modalQty)}
