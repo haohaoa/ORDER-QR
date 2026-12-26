@@ -1393,7 +1393,23 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         const d = (await r.json()) as { success?: boolean; data?: { url?: string } };
         if (d.success && d.data?.url) return { ok: true, url: d.data.url, fileId: '', fileName };
       }
-      return { ok: false, error: 'Chưa cấu hình IMGBB_API_KEY hoặc Cloudflare R2. Bạn có thể dán trực tiếp link ảnh HTTPS.' };
+      // Dự phòng tích hợp sẵn: Lưu trực tiếp ảnh đã nén vào Cloudflare D1 (0đ, KHÔNG cần thẻ, KHÔNG cần API key!)
+      // và phục vụ qua GET /media/:id với cache CDN vĩnh viễn.
+      if (b64.length > 1_400_000) {
+        return { ok: false, error: 'Ảnh quá lớn sau khi nén (tối đa ~1 MB). Vui lòng chọn ảnh nhỏ hơn.' };
+      }
+      await env.DB.prepare(
+        'CREATE TABLE IF NOT EXISTS MediaFiles (id TEXT PRIMARY KEY, fileName TEXT, mimeType TEXT, dataBase64 TEXT, createdAt TEXT)'
+      ).run();
+      const mediaId = makeId('img');
+      await env.DB.prepare(
+        'INSERT INTO MediaFiles (id, fileName, mimeType, dataBase64, createdAt) VALUES (?, ?, ?, ?, ?)'
+      )
+        .bind(mediaId, fileName, mimeType, b64, nowIso())
+        .run();
+      const baseOrigin = workerOrigin || '';
+      const mediaUrl = baseOrigin ? `${baseOrigin}/media/${mediaId}` : `/media/${mediaId}`;
+      return { ok: true, url: mediaUrl, fileId: mediaId, fileName };
     }
 
     // Users & RBAC
@@ -1636,6 +1652,29 @@ export default {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/') {
       return json({ ok: true, service: 'OrderQR Cloudflare Worker + D1', time: nowIso() });
+    }
+
+    // Phục vụ ảnh món ăn lưu trong D1 kèm cache CDN Cloudflare vĩnh viễn
+    if (request.method === 'GET' && url.pathname.startsWith('/media/')) {
+      const mediaId = url.pathname.slice(7).replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!mediaId) return new Response('Not found', { status: 404 });
+      try {
+        const row = await env.DB.prepare('SELECT mimeType, dataBase64 FROM MediaFiles WHERE id = ?')
+          .bind(mediaId)
+          .first<{ mimeType: string; dataBase64: string }>();
+        if (!row) return new Response('Not found', { status: 404 });
+        const bytes = Uint8Array.from(atob(row.dataBase64), (c) => c.charCodeAt(0));
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': row.mimeType || 'image/jpeg',
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            ...CORS_HEADERS,
+          },
+        });
+      } catch {
+        return new Response('Not found', { status: 404 });
+      }
     }
 
     if (request.method === 'POST') {

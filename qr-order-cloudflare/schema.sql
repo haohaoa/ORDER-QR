@@ -270,6 +270,15 @@ CREATE TABLE IF NOT EXISTS RateLimits (
   expiresAt INTEGER NOT NULL
 );
 
+-- Lưu trữ ảnh món ăn đã nén trực tiếp trên D1 (0đ, không cần thẻ R2 / API key)
+CREATE TABLE IF NOT EXISTS MediaFiles (
+  id TEXT PRIMARY KEY,
+  fileName TEXT DEFAULT '',
+  mimeType TEXT DEFAULT 'image/jpeg',
+  dataBase64 TEXT NOT NULL,
+  createdAt TEXT NOT NULL
+);
+
 -- 7. Cấu hình dạng Key-Value & Ngày nghỉ lễ
 CREATE TABLE IF NOT EXISTS Settings (
   key TEXT PRIMARY KEY,

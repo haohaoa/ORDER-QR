@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { FolderPlus, Pencil, Plus, Star, Trash2, Upload, UtensilsCrossed, X } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import type { MenuCategory, MenuItem, MenuOptionGroup, User } from '../../types';
-import { fileToBase64, formatVnd, normalizeDriveImageUrl } from '../../utils/format';
+import { fileToBase64, formatNumberInput, formatVnd, normalizeDriveImageUrl, parseNumberInput } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
 import { ImageCarousel } from '../ImageCarousel';
 
@@ -621,16 +621,13 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Giá bán (₫) *</label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="numeric"
                   required
-                  min={0}
-                  value={editing.price ? editing.price : ''}
+                  value={formatNumberInput(editing.price)}
                   placeholder="0"
-                  onChange={(e) => {
-                    const clean = e.target.value.replace(/^0+(?=\d)/, '');
-                    setEditing({ ...editing, price: clean === '' ? 0 : Number(clean) });
-                  }}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  onChange={(e) => setEditing({ ...editing, price: parseNumberInput(e.target.value) })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
                 />
               </div>
               <div className="flex items-end gap-4 pb-2">
@@ -813,14 +810,11 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
                             />
                             <div className="relative shrink-0 w-24">
                               <input
-                                type="number"
-                                min={0}
-                                value={ch.extraPrice ? ch.extraPrice : ''}
+                                type="text"
+                                inputMode="numeric"
+                                value={formatNumberInput(ch.extraPrice)}
                                 placeholder="0"
-                                onChange={(e) => {
-                                  const clean = e.target.value.replace(/^0+(?=\d)/, '');
-                                  updateChoice(gIdx, cIdx, { extraPrice: clean === '' ? 0 : Number(clean) });
-                                }}
+                                onChange={(e) => updateChoice(gIdx, cIdx, { extraPrice: parseNumberInput(e.target.value) })}
                                 className="w-full rounded-md border border-slate-200 pl-2 pr-5 py-1 text-xs text-right font-semibold"
                               />
                               <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">₫</span>

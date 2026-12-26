@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import type { MenuItem, Order, OrderItem, User, Workflow } from '../../types';
-import { canPerformStep, elapsedMinutes, formatDateTime, formatVnd, getActiveWorkflowSteps, isLeanWorkflow } from '../../utils/format';
+import { canPerformStep, elapsedMinutes, formatDateTime, formatNumberInput, formatVnd, getActiveWorkflowSteps, isLeanWorkflow, parseNumberInput } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
 import { useTelegramCardSender } from '../TelegramCardCapture';
 
@@ -651,14 +651,11 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Giảm giá (₫)</label>
                   <input
-                    type="number"
-                    min={0}
-                    value={editingOrder.discount ? editingOrder.discount : ''}
+                    type="text"
+                    inputMode="numeric"
+                    value={formatNumberInput(editingOrder.discount)}
                     placeholder="0"
-                    onChange={(e) => {
-                      const clean = e.target.value.replace(/^0+(?=\d)/, '');
-                      setEditingOrder({ ...editingOrder, discount: clean === '' ? 0 : Number(clean) });
-                    }}
+                    onChange={(e) => setEditingOrder({ ...editingOrder, discount: parseNumberInput(e.target.value) })}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
                   />
                 </div>
