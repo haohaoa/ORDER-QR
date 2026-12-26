@@ -202,6 +202,12 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   };
 
   const markPaid = async (order: Order, method: 'cash' | 'transfer') => {
+    const approvalStepId = activeSteps[0]?.id || 'receive';
+    if (order.status === 'processing' && order.currentStepId === approvalStepId) {
+      toast('Đơn còn món chưa duyệt! Vui lòng duyệt đơn trước khi thanh toán.', 'warning');
+      setPayingOrder(null);
+      return;
+    }
     const res = await apiRequest('updateOrderPayment', {
       orderId: order.id,
       paymentStatus: 'paid',
@@ -571,14 +577,29 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                     >
                       <Printer className="h-3.5 w-3.5" /> In bill
                     </button>
-                    {order.paymentStatus !== 'paid' && canPay && (
-                      <button
-                        onClick={() => setPayingOrder(order)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
-                      >
-                        <Banknote className="h-3.5 w-3.5" /> Tính tiền
-                      </button>
-                    )}
+                    {order.paymentStatus !== 'paid' && canPay && (() => {
+                      const approvalStepId = activeSteps[0]?.id || 'receive';
+                      const isUnapproved = order.status === 'processing' && order.currentStepId === approvalStepId;
+                      return (
+                        <button
+                          onClick={() => {
+                            if (isUnapproved) {
+                              toast('Đơn còn món chưa duyệt! Vui lòng duyệt đơn trước khi thanh toán.', 'warning');
+                              return;
+                            }
+                            setPayingOrder(order);
+                          }}
+                          title={isUnapproved ? 'Cần duyệt đơn trước khi thanh toán' : 'Tính tiền đơn này'}
+                          className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer transition ${
+                            isUnapproved
+                              ? 'border-slate-200 bg-slate-100 text-slate-400 hover:bg-slate-200'
+                              : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                          }`}
+                        >
+                          <Banknote className="h-3.5 w-3.5" /> {isUnapproved ? 'Chờ duyệt' : 'Tính tiền'}
+                        </button>
+                      );
+                    })()}
                   </div>
 
                   {order.status === 'processing' && canAct && (

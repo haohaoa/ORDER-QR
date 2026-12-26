@@ -616,6 +616,15 @@ export const TablesTab: React.FC<TablesTabProps> = ({
   };
 
   const handleSettleTable = async (table: TableItem, activeOrders: Order[], method: 'cash' | 'transfer') => {
+    const pendingOrders = getPendingOrdersForTable(activeOrders);
+    if (pendingOrders.length > 0) {
+      toast(
+        `Chưa thể thanh toán: còn ${pendingOrders.length} đơn chưa duyệt! Vui lòng duyệt hoặc hủy món chưa duyệt trước.`,
+        'warning'
+      );
+      setModalView('detail');
+      return;
+    }
     const methodLabel = method === 'cash' ? 'Tiền mặt' : 'Chuyển khoản ngân hàng';
     const ok = await confirm(
       `Xác nhận đã thu tiền & đóng ${formatTableTitle(table.name)}?`,
@@ -871,14 +880,32 @@ export const TablesTab: React.FC<TablesTabProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0 no-print">
-                {modalView === 'detail' && selectedActiveOrders.length > 0 && canSettle && (
-                  <button
-                    onClick={() => setModalView('invoice')}
-                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 cursor-pointer shadow-xs"
-                  >
-                    <Receipt className="h-3.5 w-3.5" /> Thanh toán
-                  </button>
-                )}
+                {modalView === 'detail' && selectedActiveOrders.length > 0 && canSettle && (() => {
+                  const unapprovedCount = getPendingOrdersForTable(selectedActiveOrders).length;
+                  const blocked = unapprovedCount > 0;
+                  return (
+                    <button
+                      onClick={() => {
+                        if (blocked) {
+                          toast(
+                            `Chưa thể thanh toán: còn ${unapprovedCount} đơn chưa duyệt! Vui lòng duyệt hoặc hủy món trước.`,
+                            'warning'
+                          );
+                          return;
+                        }
+                        setModalView('invoice');
+                      }}
+                      title={blocked ? 'Còn món chưa duyệt — chưa thể thanh toán' : 'Mở hóa đơn thanh toán'}
+                      className={`inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-extrabold cursor-pointer shadow-xs transition ${
+                        blocked
+                          ? 'bg-slate-200 text-slate-500 hover:bg-slate-300'
+                          : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      }`}
+                    >
+                      {blocked ? <Lock className="h-3.5 w-3.5" /> : <Receipt className="h-3.5 w-3.5" />} Thanh toán
+                    </button>
+                  );
+                })()}
                 <button
                   onClick={() => setSelectedTable(null)}
                   className="rounded-lg p-1.5 hover:bg-slate-100 cursor-pointer"
@@ -1377,10 +1404,33 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                       <Printer className="h-4 w-4" /> In bill / Phiếu
                     </button>
                     <button
-                      onClick={() => setModalView('method')}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-3 text-xs font-bold text-white hover:bg-amber-600 cursor-pointer"
+                      onClick={() => {
+                        const unapprovedCount = getPendingOrdersForTable(selectedActiveOrders).length;
+                        if (unapprovedCount > 0) {
+                          toast(
+                            `Chưa thể thanh toán: còn ${unapprovedCount} đơn chưa duyệt! Vui lòng duyệt hoặc hủy món trước.`,
+                            'warning'
+                          );
+                          setModalView('detail');
+                          return;
+                        }
+                        setModalView('method');
+                      }}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-3 text-xs font-bold cursor-pointer transition ${
+                        getPendingOrdersForTable(selectedActiveOrders).length > 0
+                          ? 'bg-slate-200 text-slate-500 hover:bg-slate-300'
+                          : 'bg-slate-900 text-white hover:bg-amber-600'
+                      }`}
                     >
-                      Tiếp tục thanh toán <ArrowRight className="h-4 w-4" />
+                      {getPendingOrdersForTable(selectedActiveOrders).length > 0 ? (
+                        <>
+                          <Lock className="h-4 w-4" /> Còn món chưa duyệt
+                        </>
+                      ) : (
+                        <>
+                          Tiếp tục thanh toán <ArrowRight className="h-4 w-4" />
+                        </>
+                      )}
                     </button>
                   </div>
                 )}

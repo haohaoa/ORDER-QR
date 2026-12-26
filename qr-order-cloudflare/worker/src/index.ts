@@ -1347,8 +1347,22 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
 
     case 'updateOrderPayment': {
       const orderId = String(payload.orderId || '');
+      const nextPayStatus = String(payload.paymentStatus || 'paid');
+      if (nextPayStatus === 'paid') {
+        const ord = await env.DB.prepare('SELECT * FROM Orders WHERE id = ?').bind(orderId).first<JsonObj>();
+        if (!ord) return { ok: false, error: 'Không tìm thấy đơn hàng.' };
+        if (String(ord.status) === 'cancelled') return { ok: false, error: 'Đơn hàng đã hủy, không thể thanh toán.' };
+        const ordStoreId = String(ord.storeId || sid);
+        const wfs = await getAllWorkflowsHydrated(env, ordStoreId);
+        const wf = wfs.find((w) => w.active && w.orderType === String(ord.orderType || 'dine_in')) || wfs.find((w) => w.active);
+        const wfSteps = ((wf?.steps as JsonObj[]) || []).filter((s) => toBool(s.enabled)).sort((a, b) => Number(a.order) - Number(b.order));
+        const approvalStepId = wfSteps.length ? String(wfSteps[0].id) : 'receive';
+        if (String(ord.status) === 'processing' && String(ord.currentStepId) === approvalStepId) {
+          return { ok: false, error: 'Đơn còn món chưa duyệt! Vui lòng duyệt đơn trước khi thanh toán.' };
+        }
+      }
       await env.DB.prepare('UPDATE Orders SET paymentStatus = ?, paymentMethod = ?, updatedAt = ? WHERE id = ?')
-        .bind(String(payload.paymentStatus || 'paid'), String(payload.paymentMethod || 'cash'), nowIso(), orderId)
+        .bind(nextPayStatus, String(payload.paymentMethod || 'cash'), nowIso(), orderId)
         .run();
       await bumpOrdersVersion(env, 'update', 'Cập nhật thanh toán');
       return { ok: true, order: await getOrderHydratedById(env, orderId) };
@@ -1358,6 +1372,26 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const tableId = String(payload.tableId || '');
       const method = String(payload.paymentMethod || 'cash');
       const now = nowIso();
+      const activeRows = await env.DB.prepare(
+        "SELECT id, orderCode, orderType, status, currentStepId, storeId FROM Orders WHERE tableId = ? AND status != 'cancelled' AND (status != 'completed' OR paymentStatus != 'paid')"
+      ).bind(tableId).all<JsonObj>();
+      const openOrders = activeRows.results || [];
+      if (openOrders.length > 0) {
+        const tblStoreId = String(openOrders[0].storeId || sid);
+        const wfs = await getAllWorkflowsHydrated(env, tblStoreId);
+        const unapproved = openOrders.filter((o) => {
+          const wf = wfs.find((w) => w.active && w.orderType === String(o.orderType || 'dine_in')) || wfs.find((w) => w.active);
+          const wfSteps = ((wf?.steps as JsonObj[]) || []).filter((s) => toBool(s.enabled)).sort((a, b) => Number(a.order) - Number(b.order));
+          const approvalStepId = wfSteps.length ? String(wfSteps[0].id) : 'receive';
+          return String(o.status) === 'processing' && String(o.currentStepId) === approvalStepId;
+        });
+        if (unapproved.length > 0) {
+          return {
+            ok: false,
+            error: `Bàn còn ${unapproved.length} đơn chưa duyệt (${unapproved.map((o) => String(o.orderCode)).join(', ')}). Vui lòng duyệt hoặc hủy món chưa duyệt trước khi thanh toán!`,
+          };
+        }
+      }
       await env.DB.batch([
         env.DB.prepare("UPDATE Orders SET status = 'completed', currentStepId = 'completed', paymentStatus = 'paid', paymentMethod = ?, updatedAt = ? WHERE tableId = ? AND status != 'cancelled' AND (status != 'completed' OR paymentStatus != 'paid')").bind(method, now, tableId),
         env.DB.prepare("UPDATE Tables SET status = 'available', activeOrderId = '', updatedAt = ? WHERE id = ?").bind(now, tableId),
