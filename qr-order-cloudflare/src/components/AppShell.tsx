@@ -231,8 +231,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           {children}
         </main>
 
-        {/* Mobile Bottom Navigation */}
-        <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-slate-200/80 bg-white/95 backdrop-blur-md px-1.5 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(15,23,42,0.05)] no-print">
+        {/* Mobile Bottom Navigation — z-20 để mọi modal/sheet z-50 luôn phủ lên trên cả thanh công cụ */}
+        <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-20 flex items-center justify-around border-t border-slate-200/80 bg-white/95 backdrop-blur-md px-1.5 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(15,23,42,0.05)] no-print">
           {mobileItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

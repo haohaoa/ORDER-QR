@@ -17,9 +17,9 @@
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Cuộn mượt chuẩn app native trên iOS & Android */
+  /* iOS 13+ tự cuộn quán tính mượt mà không cần -webkit-overflow-scrolling (tránh tạo stacking context bẫy modal fixed trên iPhone!) */
   .thin-scroll {
-    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
   }
 }
 

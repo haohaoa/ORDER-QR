@@ -832,7 +832,7 @@ export const TablesTab: React.FC<TablesTabProps> = ({
       {/* Modal Chi tiết Bàn (sửa/xóa món chưa duyệt, khóa món đã duyệt, nút Thanh toán góc phải) */}
       {selectedTable && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/55 backdrop-blur-[2px]">
-          <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white p-4 sm:p-6 shadow-2xl max-h-[92vh] flex flex-col">
+          <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white p-4 pb-[max(20px,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl max-h-[92vh] flex flex-col">
             {/* Header + nút Thanh toán nằm gọn bên GÓC PHẢI */}
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2 min-w-0">
