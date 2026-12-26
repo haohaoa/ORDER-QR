@@ -445,6 +445,8 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={() => setCartOpen(true)}
+              aria-label="Giỏ hàng"
+              title="Giỏ hàng"
               className="relative inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300 transition cursor-pointer shadow-xs"
             >
               <ShoppingCart className="h-3.5 w-3.5" />
@@ -772,6 +774,8 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                 </div>
                 <button
                   onClick={() => setActiveItem(null)}
+                  aria-label="Đóng chi tiết món"
+                  title="Đóng"
                   className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
                 >
                   <X className="h-5 w-5" />
@@ -840,6 +844,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                 <div className="flex items-center gap-1 rounded-xl border border-slate-200 p-1">
                   <button
                     type="button"
+                    aria-label="Giảm số lượng"
                     onClick={() => setModalQty((q) => Math.max(1, q - 1))}
                     className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-slate-100 cursor-pointer"
                   >
@@ -848,6 +853,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                   <span className="w-7 text-center text-sm font-extrabold">{modalQty}</span>
                   <button
                     type="button"
+                    aria-label="Tăng số lượng"
                     onClick={() => setModalQty((q) => q + 1)}
                     className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-slate-100 cursor-pointer"
                   >

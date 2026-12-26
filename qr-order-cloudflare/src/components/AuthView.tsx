@@ -40,17 +40,17 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, onBackToGuest }) 
         transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
         className="w-full max-w-md rounded-3xl bg-white p-6 sm:p-8 shadow-[0_24px_60px_rgba(0,0,0,0.35)] border border-white/20"
       >
-        <div className="flex items-center justify-between mb-5">
-          <div className="flex items-center gap-2.5">
+        <div className="flex items-center justify-between gap-2 mb-5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <BrandLogo className="h-10 w-10 rounded-xl shadow-sm" />
-            <div>
-              <h1 className="text-lg font-extrabold text-slate-900">OrderQR</h1>
-              <p className="text-xs text-slate-500">Cổng vận hành Nhân viên &amp; Chủ quán</p>
+            <div className="min-w-0">
+              <h1 className="text-lg font-extrabold text-slate-900 leading-tight">OrderQR</h1>
+              <p className="truncate text-xs text-slate-500">Quản trị Nhân viên &amp; Chủ quán</p>
             </div>
           </div>
           <button
             onClick={onBackToGuest}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+            className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> Menu QR
           </button>

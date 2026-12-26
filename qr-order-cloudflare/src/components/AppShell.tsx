@@ -200,6 +200,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               onClick={onRefresh}
               disabled={syncing}
+              aria-label="Đồng bộ dữ liệu"
+              title="Đồng bộ dữ liệu"
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin text-amber-600' : ''}`} />
@@ -207,12 +209,15 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
             <button
               onClick={onOpenGuestMenu}
+              aria-label="Mở giao diện Khách QR"
+              title="Mở giao diện Khách QR"
               className="lg:hidden inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] font-bold text-amber-800 cursor-pointer"
             >
               <QrCode className="h-3.5 w-3.5" />
             </button>
             <button
               onClick={onLogout}
+              aria-label="Đăng xuất"
               className="lg:hidden rounded-xl border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
               title="Đăng xuất"
             >

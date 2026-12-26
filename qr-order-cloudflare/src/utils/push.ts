@@ -111,32 +111,39 @@ export async function subscribeCurrentDevice(opts: {
     publicKey = kr.publicKey;
   }
 
-  const reg = await navigator.serviceWorker.register('/sw.js');
-  await navigator.serviceWorker.ready;
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
 
-  let sub = await reg.pushManager.getSubscription();
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
+      });
+    }
+
+    const saveRes = await apiRequest('savePushSubscription', {
+      subscription: sub.toJSON(),
+      deviceLabel: opts.deviceLabel,
+      notifyNewOrder: opts.notifyNewOrder !== false,
+      notifyStep: opts.notifyStep !== false,
+      notifyIssue: opts.notifyIssue !== false,
+      notifyReport: opts.notifyReport !== false,
     });
+
+    if (!saveRes.ok) {
+      return { ok: false, error: saveRes.error || 'Không lưu được đăng ký thông báo lên server.' };
+    }
+
+    setPushOptedOut(false);
+    return { ok: true, subscription: sub };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Trình duyệt hiện tại không hỗ trợ dịch vụ thông báo đẩy.',
+    };
   }
-
-  const saveRes = await apiRequest('savePushSubscription', {
-    subscription: sub.toJSON(),
-    deviceLabel: opts.deviceLabel,
-    notifyNewOrder: opts.notifyNewOrder !== false,
-    notifyStep: opts.notifyStep !== false,
-    notifyIssue: opts.notifyIssue !== false,
-    notifyReport: opts.notifyReport !== false,
-  });
-
-  if (!saveRes.ok) {
-    return { ok: false, error: saveRes.error || 'Không lưu được đăng ký thông báo lên server.' };
-  }
-
-  setPushOptedOut(false);
-  return { ok: true, subscription: sub };
 }
 
 export async function unsubscribeCurrentDevice(): Promise<{ ok: boolean; error?: string }> {

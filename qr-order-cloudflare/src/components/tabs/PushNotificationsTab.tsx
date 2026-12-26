@@ -172,7 +172,7 @@ export const PushNotificationsTab: React.FC<PushNotificationsTabProps> = ({
               className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-amber-600 transition cursor-pointer disabled:opacity-60"
             >
               <Bell className="h-4 w-4 text-amber-400" />
-              {busy ? 'Đang kích hoạt...' : '🔔 Bật thông báo điện thoại'}
+              {busy ? 'Đang kích hoạt...' : 'Bật thông báo điện thoại'}
             </button>
           ) : (
             <>

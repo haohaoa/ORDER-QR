@@ -372,8 +372,8 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
         )}
       </div>
 
-      {/* Category filter pills */}
-      <div className="flex gap-2 overflow-x-auto pb-1 thin-scroll">
+      {/* Category filter pills — tự xuống dòng gọn, không cắt nút & không hiện thanh cuộn ngang */}
+      <div className="flex flex-wrap gap-1.5 sm:gap-2">
         {filterTabs.map((cat) => {
           const count = cat === 'Tất cả' ? menu.length : menu.filter((m) => m.category === cat).length;
           return (
@@ -496,12 +496,16 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
                             <div className="flex gap-1">
                               <button
                                 onClick={() => openEditDish(item)}
+                                aria-label={`Sửa món ${item.name}`}
+                                title="Sửa món"
                                 className="rounded-lg border border-slate-200 p-1 sm:p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
                               >
                                 <Pencil className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                               </button>
                               <button
                                 onClick={() => handleDeleteDish(item)}
+                                aria-label={`Xóa món ${item.name}`}
+                                title="Xóa món"
                                 className="rounded-lg border border-rose-200 p-1 sm:p-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer"
                               >
                                 <Trash2 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
