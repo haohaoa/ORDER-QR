@@ -23,6 +23,7 @@ import { formatTimeShort, formatVnd, normalizeDriveImageUrl } from '../utils/for
 import { CACHE_KEYS, readCache, writeCache } from '../utils/cache';
 import { useDialog } from './AppDialogProvider';
 import { ImageCarousel } from './ImageCarousel';
+import { BrandLogo } from './BrandLogo';
 
 interface CartEntry {
   key: string;
@@ -423,15 +424,13 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
       : 'Mang đi';
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-20">
+    <div className="min-h-screen bg-slate-50 pb-[calc(76px+env(safe-area-inset-bottom))]">
 
-      {/* Sticky Top Header — gọn nhẹ tối đa */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+      {/* Sticky Top Header — chừa vùng tai thỏ/Dynamic Island iPhone */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-amber-400 shadow-xs">
-              <UtensilsCrossed className="h-4 w-4" />
-            </div>
+            <BrandLogo className="h-8 w-8 rounded-lg shadow-xs" />
             <div className="min-w-0">
               <h1 className="truncate text-sm font-extrabold text-slate-900 leading-tight">
                 {settings?.storeName || 'OrderQR Bistro'}
@@ -714,8 +713,8 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
         )}
       </main>
 
-      {/* Slim Sticky Bottom Cart Bar — không che khuất món */}
-      <div className="fixed bottom-2 left-2.5 right-2.5 z-30 mx-auto max-w-lg">
+      {/* Slim Sticky Bottom Cart Bar — chừa thanh Home iPhone */}
+      <div className="fixed bottom-[max(8px,env(safe-area-inset-bottom))] left-2.5 right-2.5 z-30 mx-auto max-w-lg">
         <button
           onClick={() => setCartOpen(true)}
           className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 shadow-lg transition cursor-pointer ${cartCount > 0

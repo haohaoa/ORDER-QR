@@ -160,8 +160,8 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Main content area */}
       <div className="flex flex-1 min-w-0 flex-col overflow-hidden">
-        {/* Top bar (Desktop + Mobile) */}
-        <header className="relative shrink-0 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-4 lg:px-6 py-2 lg:py-3">
+        {/* Top bar (Desktop + Mobile) — chừa vùng tai thỏ/Dynamic Island iPhone */}
+        <header className="relative shrink-0 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-4 lg:px-6 pt-[calc(8px+env(safe-area-inset-top))] pb-2 lg:py-3">
           {syncing && (
             <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-0.5 overflow-hidden bg-amber-100">
               <div className="h-full w-1/2 animate-pulse bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500" />
