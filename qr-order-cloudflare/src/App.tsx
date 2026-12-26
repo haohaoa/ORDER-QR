@@ -7,6 +7,7 @@ import { AppShell } from './components/AppShell';
 import { AuthView } from './components/AuthView';
 import { BrandSplash } from './components/BrandSplash';
 import { GuestOrderView } from './components/GuestOrderView';
+import { SuperDashboardView } from './components/SuperDashboardView';
 import { SuperStorePicker } from './components/SuperStorePicker';
 import { TabSkeleton } from './components/TabSkeleton';
 import { AccountsTab } from './components/tabs/AccountsTab';
@@ -607,8 +608,18 @@ const MainApp: React.FC = () => {
   }
 
   const noPermissions = !hasAnyWritePermission(user.permissions);
-  const isGlobalSystemTab = activeTab === 'stores' || activeTab === 'quota' || activeTab === 'notifications';
+  const isGlobalSystemTab =
+    activeTab === 'dashboard' || activeTab === 'stores' || activeTab === 'quota' || activeTab === 'notifications';
+  const showSuperOverview = Boolean(user.isSuperAdmin && activeTab === 'dashboard' && !superStoreId);
   const needsStoreSelection = Boolean(user.isSuperAdmin && !isGlobalSystemTab && !superStoreId);
+
+  const showStoreBanner = Boolean(
+    user.isSuperAdmin &&
+      superStoreId &&
+      activeTab !== 'stores' &&
+      activeTab !== 'quota' &&
+      activeTab !== 'notifications'
+  );
 
   return (
     <AppShell
@@ -624,7 +635,7 @@ const MainApp: React.FC = () => {
       onToggleBell={handleToggleBell}
       storeName={superStoreName || settings?.storeName || 'OrderQR'}
     >
-      {user.isSuperAdmin && superStoreId && !isGlobalSystemTab && (
+      {showStoreBanner && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
           <span>
             🏪 Đang quản lý quán: <b>{superStoreName || settings?.storeName || superStoreId}</b>
@@ -666,7 +677,13 @@ const MainApp: React.FC = () => {
         </div>
       )}
 
-      {needsStoreSelection ? (
+      {showSuperOverview ? (
+        <SuperDashboardView
+          onSelectStore={(st) => handleEnterStore(st, false)}
+          onGoStores={() => handleSelectTab('stores')}
+          onGoQuota={() => handleSelectTab('quota')}
+        />
+      ) : needsStoreSelection ? (
         <SuperStorePicker onSelectStore={(st) => handleEnterStore(st, true)} />
       ) : tabLoading ? (
         <div key={`skel-${activeTab}`} className="tab-fade-in">
