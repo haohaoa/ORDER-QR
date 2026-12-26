@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FolderPlus, Pencil, Plus, Star, Trash2, Upload, UtensilsCrossed, X } from 'lucide-react';
+import { FolderPlus, Pencil, Plus, Search, Star, Trash2, Upload, UtensilsCrossed, X } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import type { MenuCategory, MenuItem, MenuOptionGroup, User } from '../../types';
 import { fileToBase64, formatNumberInput, formatVnd, normalizeDriveImageUrl, parseNumberInput } from '../../utils/format';
@@ -18,6 +18,7 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
   const canManage = user.permissions.manageGeneral;
 
   const [selectedCategory, setSelectedCategory] = useState('Tất cả');
+  const [searchQuery, setSearchQuery] = useState('');
   const [editing, setEditing] = useState<(Partial<MenuItem> & { imagesList: string[] }) | null>(null);
   const [uploading, setUploading] = useState(false);
   const [newUrlInput, setNewUrlInput] = useState('');
@@ -43,10 +44,20 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
   const filterTabs = useMemo(() => ['Tất cả', ...allCategoryNames], [allCategoryNames]);
 
   const groupedMenu = useMemo(() => {
-    const filtered =
-      selectedCategory === 'Tất cả'
-        ? menu
-        : menu.filter((m) => (m.category || '') === selectedCategory);
+    const q = searchQuery
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const filtered = menu.filter((m) => {
+      if (selectedCategory !== 'Tất cả' && (m.category || '') !== selectedCategory) return false;
+      if (!q) return true;
+      const hay = `${m.name || ''} ${m.category || ''} ${m.description || ''}`
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      return hay.includes(q);
+    });
     const map = new Map<string, MenuItem[]>();
     filtered.forEach((item) => {
       const cat = item.category || 'Chưa phân loại';
@@ -54,7 +65,7 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
       map.get(cat)!.push(item);
     });
     return Array.from(map.entries());
-  }, [menu, selectedCategory]);
+  }, [menu, selectedCategory, searchQuery]);
 
   const openNewDish = (defaultCategory?: string) => {
     const cat =
@@ -372,6 +383,29 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
         )}
       </div>
 
+      {/* Search bar — tìm nhanh theo tên món, loại hoặc mô tả (hỗ trợ gõ không dấu) */}
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Tìm món ăn, đồ uống, loại thực đơn..."
+          aria-label="Tìm kiếm món ăn"
+          className="w-full rounded-2xl border border-slate-200 bg-white pl-10 pr-10 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-100"
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => setSearchQuery('')}
+            aria-label="Xóa từ khóa tìm kiếm"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
       {/* Category filter pills — tự xuống dòng gọn, không cắt nút & không hiện thanh cuộn ngang */}
       <div className="flex flex-wrap gap-1.5 sm:gap-2">
         {filterTabs.map((cat) => {
@@ -408,7 +442,25 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
       {/* Grouped dishes */}
       {groupedMenu.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
-          Chưa có món ăn nào. Hãy tạo <b>Loại thực đơn</b> rồi bấm <b>Thêm món mới</b>.
+          {searchQuery.trim() ? (
+            <>
+              Không tìm thấy món phù hợp với <b>"{searchQuery.trim()}"</b>.{' '}
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedCategory('Tất cả');
+                }}
+                className="font-bold text-amber-700 underline cursor-pointer"
+              >
+                Xóa bộ lọc
+              </button>
+            </>
+          ) : (
+            <>
+              Chưa có món ăn nào. Hãy tạo <b>Loại thực đơn</b> rồi bấm <b>Thêm món mới</b>.
+            </>
+          )}
         </div>
       ) : (
         <div className="space-y-7">
@@ -615,16 +667,22 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px]">
           <form
             onSubmit={handleSaveDish}
-            className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto thin-scroll"
+            className="w-full max-w-lg rounded-3xl bg-white shadow-2xl max-h-[90vh] flex flex-col overflow-hidden"
           >
-            <div className="flex items-center justify-between">
+            <div className="shrink-0 flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-100">
               <h3 className="text-lg font-extrabold text-slate-900">
                 {editing.id ? 'Chỉnh sửa món ăn' : 'Thêm món ăn mới'}
               </h3>
-              <button type="button" onClick={() => setEditing(null)} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer">
+              <button
+                type="button"
+                aria-label="Đóng"
+                onClick={() => setEditing(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
                 <X className="h-5 w-5" />
               </button>
             </div>
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-4 space-y-4 thin-scroll">
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Tên món *</label>
@@ -907,7 +965,9 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
               )}
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            </div>
+
+            <div className="shrink-0 flex justify-end gap-2 px-5 sm:px-6 py-3.5 border-t border-slate-100 bg-slate-50/70">
               <button
                 type="button"
                 onClick={() => setEditing(null)}

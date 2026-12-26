@@ -210,8 +210,8 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         )}
       </AnimatePresence>
 
-      {/* Toasts — đặt phía TRÊN màn hình để không bao giờ che giỏ hàng / nút bấm ở đáy */}
-      <div className="fixed top-14 sm:top-4 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-4 z-[110] flex flex-col items-center sm:items-end gap-1.5 max-w-sm w-[calc(100%-1.5rem)] pointer-events-none no-print">
+      {/* Toasts — mobile đặt phía trên, desktop đặt góc dưới phải để không bao giờ che nút header (Chuông / Đồng bộ) */}
+      <div className="fixed top-14 sm:top-auto sm:bottom-5 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-5 z-[110] flex flex-col items-center sm:items-end gap-1.5 max-w-sm w-[calc(100%-1.5rem)] pointer-events-none no-print">
         <AnimatePresence>
           {toasts.map((t) => {
             const styles = {
