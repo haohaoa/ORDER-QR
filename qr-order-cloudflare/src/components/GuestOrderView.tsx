@@ -312,7 +312,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
     }
 
     toast(`Đặt món thành công! Mã đơn: ${res.order.orderCode}`, 'success');
-    // Hiển thị ngay đơn vừa đặt trong danh sách đơn của bàn (thông báo Telegram kèm nút duyệt được backend tự gửi)
+    // Hiển thị ngay đơn vừa đặt trong danh sách đơn của bàn (thông báo đẩy điện thoại được backend tự gửi)
     setTableOrders((prev) => [res.order, ...prev.filter((o) => o.id !== res.order.id)]);
     setCart([]);
     setOrderNote('');

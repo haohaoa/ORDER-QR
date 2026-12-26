@@ -22,5 +22,9 @@ crons = ["*/15 * * * *", "0 15 * * *"]
 
 [vars]
 AUTH_SALT = "ORDER_QR_CF_SALT_V1"
-# (Tùy chọn) Đặt URL trang Cloudflare Pages cố định của bạn tại đây để link Telegram & QR trỏ đúng domain
+# URL trang Cloudflare Pages cố định để QR bàn & thông báo Web Push trỏ đúng domain
 PUBLIC_APP_URL = "https://orderqr-web.pages.dev"
+# Cặp khóa VAPID cho thông báo đẩy Web Push (thay thế hoàn toàn Telegram)
+VAPID_PUBLIC_KEY = "BL8B9M3AMxNQ9nZ4f2drRiF8z3Yvdp7fiA1Ku4k5FYAcba4nQRI44hJdbnFVKGooODUk8zn0H16enUE19gKG2fc"
+VAPID_PRIVATE_KEY = "-GkaJDdOKp7xLHV1ydnZwbiT_EXSM7QacKVyrpoOHv8"
+VAPID_SUBJECT = "mailto:admin@orderqr.local"

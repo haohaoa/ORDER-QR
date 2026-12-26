@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   Bell,
   BellOff,
-  Bot,
   ClipboardList,
   DatabaseBackup,
   FileText,
@@ -38,7 +37,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'documents', label: 'Tài liệu & Hồ sơ', icon: FileText, requireAdminOrManager: true },
   { id: 'audit', label: 'Nhật ký hệ thống', icon: History, requireAdminOrManager: true },
   { id: 'accounts', label: 'Tài khoản & Quyền', icon: Shield, requireAccountAdmin: true },
-  { id: 'telegram', label: 'Telegram Bot', icon: Bot, requireGeneral: true },
+  { id: 'notifications', label: 'Thông báo điện thoại', icon: Bell },
   { id: 'backup', label: 'Sao lưu Excel', icon: DatabaseBackup, requireGeneral: true },
 ];
 
@@ -90,7 +89,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     documents: 'Tài liệu',
     audit: 'Nhật ký',
     accounts: 'Tài khoản',
-    telegram: 'Telegram',
+    notifications: 'Thông báo',
     backup: 'Sao lưu',
   };
 
@@ -110,7 +109,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
           <div className="min-w-0">
             <div className="truncate text-sm font-extrabold text-white">{storeName || 'OrderQR'}</div>
-            <div className="truncate text-[11px] text-slate-400">GAS + Sheets + Telegram</div>
+            <div className="truncate text-[11px] text-slate-400">Cloudflare • PWA • Web Push</div>
           </div>
         </div>
 

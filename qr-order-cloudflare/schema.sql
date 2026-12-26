@@ -200,7 +200,7 @@ CREATE TABLE IF NOT EXISTS OrderIssues (
 );
 CREATE INDEX IF NOT EXISTS idx_oiss_orderId ON OrderIssues(orderId);
 
--- 6. Tài liệu, Bảng tin, Nhật ký, Telegram
+-- 6. Tài liệu, Bảng tin, Nhật ký, Thông báo đẩy (Web Push)
 CREATE TABLE IF NOT EXISTS Documents (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -238,12 +238,13 @@ CREATE TABLE IF NOT EXISTS AuditLogs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON AuditLogs(timestamp);
 
-CREATE TABLE IF NOT EXISTS TelegramSubscribers (
-  chatId TEXT PRIMARY KEY,
-  username TEXT DEFAULT '',
-  firstName TEXT DEFAULT '',
-  lastName TEXT DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'pending',
+-- Lưu danh sách thiết bị đăng ký nhận thông báo đẩy (Web Push — iOS/Android/Desktop)
+CREATE TABLE IF NOT EXISTS PushSubscriptions (
+  endpoint TEXT PRIMARY KEY,
+  userId TEXT DEFAULT '',
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  deviceLabel TEXT DEFAULT '',
   notifyNewOrder INTEGER NOT NULL DEFAULT 1,
   notifyStep INTEGER NOT NULL DEFAULT 1,
   notifyIssue INTEGER NOT NULL DEFAULT 1,
@@ -251,18 +252,7 @@ CREATE TABLE IF NOT EXISTS TelegramSubscribers (
   createdAt TEXT NOT NULL,
   updatedAt TEXT NOT NULL
 );
-
--- Lưu trữ cặp (orderId -> chatId/messageId) để đồng bộ sửa tin nhắn Telegram theo thời gian thực
-CREATE TABLE IF NOT EXISTS TelegramOrderMessages (
-  id TEXT PRIMARY KEY,
-  orderId TEXT NOT NULL,
-  chatId TEXT NOT NULL,
-  messageId INTEGER NOT NULL,
-  canAct INTEGER NOT NULL DEFAULT 0,
-  stepId TEXT DEFAULT '',
-  createdAt TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_tom_orderId ON TelegramOrderMessages(orderId);
+CREATE INDEX IF NOT EXISTS idx_push_userId ON PushSubscriptions(userId);
 
 -- Chống spam gọi nhân viên / tính tiền (60s)
 CREATE TABLE IF NOT EXISTS RateLimits (

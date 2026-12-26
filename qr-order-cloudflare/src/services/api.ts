@@ -28,8 +28,8 @@ const READ_ACTIONS = new Set([
   'loadInitialData',
   'loadTabData',
   'checkOrdersVersion',
-  'checkTelegramBotStatus',
-  'checkTelegramBindStatus',
+  'getVapidPublicKey',
+  'listPushSubscriptions',
   'listUsers',
   'authMe',
 ]);
@@ -41,7 +41,6 @@ const ACTION_LABELS: Record<string, string> = {
   authSendOtp: 'Đang gửi mã OTP về email...',
   authRegister: 'Đang đăng ký tài khoản...',
   authLogin: 'Đang xác thực đăng nhập...',
-  authLoginByTelegramToken: 'Đang đăng nhập bằng link Telegram...',
   authLogout: 'Đang đăng xuất...',
   createGuestOrder: 'Đang gửi đơn hàng xuống bếp...',
   cancelGuestOrderItem: 'Đang hủy món chưa duyệt...',
@@ -67,23 +66,13 @@ const ACTION_LABELS: Record<string, string> = {
   saveAnnouncement: 'Đang đăng thông báo...',
   deleteAnnouncement: 'Đang xóa thông báo...',
   saveSettings: 'Đang lưu cài đặt hệ thống...',
-  uploadFile: 'Đang tải file lên Google Drive...',
+  uploadFile: 'Đang tải ảnh lên...',
   createUser: 'Đang tạo tài khoản nhân viên...',
   updateUserAccess: 'Đang cập nhật phân quyền tài khoản...',
   deleteUser: 'Đang xóa tài khoản nhân viên...',
-  syncTelegram: 'Đang đồng bộ Telegram Bot...',
-  updateTelegramSubscriber: 'Đang cập nhật người nhận Telegram...',
-  addTelegramSubscriber: 'Đang thêm người nhận Telegram...',
-  deleteTelegramSubscriber: 'Đang xóa người nhận Telegram...',
-  linkTelegramUser: 'Đang liên kết tài khoản nhân viên...',
-  createStaffFromTelegram: 'Đang tạo tài khoản & gửi link Telegram...',
-  sendTelegramLoginLink: 'Đang gửi link đăng nhập qua Telegram...',
-  sendTelegramCard: 'Đang gửi thông báo Telegram...',
-  saveTelegramToken: 'Đang xác thực & lưu Telegram Bot...',
-  setTelegramWebhook: 'Đang kích hoạt Telegram Webhook...',
-  deleteTelegramWebhook: 'Đang tắt Webhook & chuyển sang Long-Polling...',
-  updateTelegramBotProfile: 'Đang cập nhật tên & mô tả Telegram Bot...',
-  deleteTelegramConfig: 'Đang xóa cấu hình Telegram Bot...',
+  savePushSubscription: 'Đang bật thông báo điện thoại...',
+  deletePushSubscription: 'Đang tắt thông báo thiết bị...',
+  sendTestPush: 'Đang gửi thông báo thử...',
   exportBackupJson: 'Đang chuẩn bị dữ liệu sao lưu...',
   importBackupJson: 'Đang khôi phục toàn bộ dữ liệu...',
 };
@@ -146,9 +135,7 @@ export async function apiRequest<T = any>(
   payload: Record<string, any> = {}
 ): Promise<T & { ok: boolean; error?: string; code?: string }> {
   const isMutation = !READ_ACTIONS.has(action);
-  // Gửi card Telegram chạy nền (không khóa màn hình lần 2 khi vừa tạo đơn/chuyển bước)
-  const silentBackground = action === 'sendTelegramCard';
-  const showOverlay = isMutation && !silentBackground;
+  const showOverlay = isMutation;
   const dedupKey = `${action}::${JSON.stringify(payload || {})}`;
 
   if (showOverlay) {

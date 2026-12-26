@@ -40,3 +40,10 @@ if (document.readyState === 'loading') {
 } else {
   mountApp();
 }
+
+// Đăng ký Service Worker cho PWA (chạy ngoài GAS, trên Cloudflare Pages HTTPS)
+if ('serviceWorker' in navigator && !window.google?.script?.run) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}

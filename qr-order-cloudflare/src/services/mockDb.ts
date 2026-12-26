@@ -7,7 +7,6 @@ import type {
   Order,
   StoreSettings,
   TableItem,
-  TelegramSubscriber,
   User,
   Workflow,
 } from '../types';
@@ -37,9 +36,7 @@ interface MockDbState {
   documents: DocumentItem[];
   announcements: Announcement[];
   auditLogs: AuditLog[];
-  subscribers: TelegramSubscriber[];
   settings: StoreSettings;
-  hasTelegramToken: boolean;
 }
 
 function nowIso(offsetMin = 0): string {
@@ -441,48 +438,18 @@ function seedState(): MockDbState {
         detailJson: '{}',
       },
     ],
-    subscribers: [
-      {
-        chatId: '100293847',
-        username: 'orderqr_manager',
-        firstName: 'Quản lý',
-        lastName: 'Ca sáng',
-        status: 'approved',
-        notifyNewOrder: true,
-        notifyStep: true,
-        notifyIssue: true,
-        notifyReport: true,
-        createdAt: nowIso(-800),
-        updatedAt: nowIso(-800),
-      },
-      {
-        chatId: '200918273',
-        username: 'minh_bep',
-        firstName: 'Minh',
-        lastName: 'Phụ bếp',
-        status: 'pending',
-        notifyNewOrder: true,
-        notifyStep: false,
-        notifyIssue: true,
-        notifyReport: false,
-        createdAt: nowIso(-12),
-        updatedAt: nowIso(-12),
-      },
-    ],
     settings: {
       storeName: 'OrderQR Bistro',
-      tagline: 'Gọi món nhanh bằng mã QR — Vận hành mượt trên Google Sheets',
+      tagline: 'Gọi món nhanh bằng mã QR — Vận hành mượt trên Cloudflare',
       currency: 'VND',
       holidays: [],
       dailyReportHour: 22,
       slaCheckMinutes: 15,
-      telegramBotUsername: 'OrderQR_DemoBot',
       skipEmptyReports: true,
       bankCode: 'MB',
       bankAccountNo: '0987654321',
       bankAccountName: 'NGUYEN VAN A',
     },
-    hasTelegramToken: false,
   };
 }
 
@@ -619,18 +586,6 @@ export async function mockApiCall(action: string, payload: Record<string, any> =
       return { ok: true, token: newToken, user: sanitizeUser(found) };
     }
 
-    case 'authLoginByTelegramToken': {
-      const tgTok = String(payload.tgLogin || '').trim();
-      const userId = localStorage.getItem(`orderqr_tg_login_${tgTok}`);
-      const found = db.users.find((u) => u.id === userId);
-      if (!found) return { ok: false, error: 'Link đăng nhập không hợp lệ hoặc đã đổi link mới.' };
-      if (found.status !== 'active') return { ok: false, error: 'Tài khoản đã bị khóa hoặc chưa duyệt.' };
-      const newToken = makeId('tok') + makeId('x');
-      db.sessions.push({ token: newToken, userId: found.id });
-      saveDb(db);
-      return { ok: true, token: newToken, user: sanitizeUser(found) };
-    }
-
     case 'authLogout':
       db.sessions = db.sessions.filter((s) => s.token !== token);
       saveDb(db);
@@ -731,9 +686,7 @@ export async function mockApiCall(action: string, payload: Record<string, any> =
         announcements: db.announcements,
         auditLogs: [...db.auditLogs].reverse(),
         users: perms.adminAccounts ? db.users.map(sanitizeUser) : [],
-        subscribers: perms.manageGeneral ? db.subscribers : [],
         settings: db.settings,
-        hasToken: db.hasTelegramToken,
       };
     }
 
@@ -1230,232 +1183,18 @@ export async function mockApiCall(action: string, payload: Record<string, any> =
       return { ok: true };
     }
 
-    case 'syncTelegram': {
-      const deny = requireGeneral(); if (deny) return deny;
-      return { ok: true, added: 0, subscribers: db.subscribers, note: 'Local dev: mô phỏng đồng bộ Telegram thành công.' };
-    }
+    case 'getVapidPublicKey':
+      return { ok: true, publicKey: '' };
 
-    case 'updateTelegramSubscriber': {
-      const deny = requireGeneral(); if (deny) return deny;
-      const sub = db.subscribers.find((s) => s.chatId === String(payload.chatId));
-      if (!sub) return { ok: false, error: 'Không tìm thấy người nhận.' };
-      Object.assign(sub, payload, { updatedAt: nowIso() });
-      addAudit(db, userRec, 'TELEGRAM_SUBSCRIBER', 'telegram', sub.chatId, `Cập nhật Telegram ${sub.username} → ${sub.status}`);
-      saveDb(db);
-      return { ok: true, subscribers: db.subscribers };
-    }
+    case 'listPushSubscriptions':
+      return { ok: true, vapidPublicKey: '', pushSubscriptions: [] };
 
-    case 'addTelegramSubscriber': {
-      const deny = requireGeneral(); if (deny) return deny;
-      const chatId = String(payload.chatId || '').trim();
-      if (!chatId) return { ok: false, error: 'Vui lòng nhập Chat ID.' };
-      if (db.subscribers.some((s) => s.chatId === chatId)) {
-        return { ok: false, error: 'Chat ID này đã tồn tại.' };
-      }
-      const now = nowIso();
-      db.subscribers.push({
-        chatId,
-        username: String(payload.username || '').trim().replace(/^@/, ''),
-        firstName: String(payload.firstName || 'Nhân viên').trim(),
-        lastName: String(payload.lastName || '').trim(),
-        status: (payload.status as 'approved' | 'pending' | 'rejected') || 'approved',
-        notifyNewOrder: payload.notifyNewOrder !== false,
-        notifyStep: payload.notifyStep !== false,
-        notifyIssue: payload.notifyIssue !== false,
-        notifyReport: payload.notifyReport !== false,
-        linkedUserId: String(payload.linkedUserId || ''),
-        createdAt: now,
-        updatedAt: now,
-      });
-      saveDb(db);
-      return { ok: true, subscribers: db.subscribers };
-    }
+    case 'savePushSubscription':
+    case 'deletePushSubscription':
+      return { ok: true };
 
-    case 'deleteTelegramSubscriber': {
-      const deny = requireGeneral(); if (deny) return deny;
-      db.subscribers = db.subscribers.filter((s) => s.chatId !== String(payload.chatId));
-      saveDb(db);
-      return { ok: true, subscribers: db.subscribers };
-    }
-
-    case 'linkTelegramUser': {
-      const deny = requireGeneral(); if (deny) return deny;
-      const sub = db.subscribers.find((s) => s.chatId === String(payload.chatId));
-      if (!sub) return { ok: false, error: 'Không tìm thấy người nhận.' };
-      sub.linkedUserId = String(payload.userId || '');
-      sub.updatedAt = nowIso();
-      saveDb(db);
-      return { ok: true, subscribers: db.subscribers };
-    }
-
-    case 'createStaffFromTelegram': {
-      const deny = requireGeneral(); if (deny) return deny;
-      const chatId = String(payload.chatId || '').trim();
-      const sub = db.subscribers.find((s) => s.chatId === chatId);
-      if (!sub) return { ok: false, error: 'Không tìm thấy người dùng Telegram.' };
-      const email = String(payload.email || `tg_${chatId}@orderqr.local`).trim().toLowerCase();
-      if (db.users.some((u) => u.email.toLowerCase() === email)) {
-        return { ok: false, error: `Email "${email}" đã tồn tại.` };
-      }
-      const now = nowIso();
-      const id = makeId('usr');
-      const perms = (payload.permissions as { steps?: string[]; manageGeneral?: boolean; adminAccounts?: boolean }) || {};
-      const newUser = {
-        id,
-        email,
-        password: makeId('pwd'),
-        fullName: String(payload.fullName || sub.firstName || 'Nhân viên').trim(),
-        department: String(payload.department || 'Nhân viên').trim(),
-        status: 'active' as const,
-        rolePreset: (payload.rolePreset as 'kitchen' | 'cashier' | 'waiter' | 'manager' | 'custom') || 'kitchen',
-        permissions: {
-          steps: perms.steps || [],
-          manageGeneral: !!perms.manageGeneral,
-          adminAccounts: !!perms.adminAccounts,
-        },
-        createdAt: now,
-        updatedAt: now,
-      };
-      db.users.push(newUser);
-      sub.status = 'approved';
-      sub.linkedUserId = id;
-      sub.updatedAt = now;
-      const tgTok = makeId('tgl');
-      localStorage.setItem(`orderqr_tg_login_${tgTok}`, id);
-      localStorage.setItem(`orderqr_tg_user_${id}`, tgTok);
-      const loginUrl = `${window.location.origin}/?tgLogin=${tgTok}`;
-      saveDb(db);
-      return {
-        ok: true,
-        user: sanitizeUser(newUser),
-        users: db.users.map(sanitizeUser),
-        subscribers: db.subscribers,
-        loginUrl,
-        sent: true,
-      };
-    }
-
-    case 'sendTelegramLoginLink': {
-      const deny = requireGeneral(); if (deny) return deny;
-      const chatId = String(payload.chatId || '').trim();
-      const sub = db.subscribers.find((s) => s.chatId === chatId);
-      const userId = String(payload.userId || sub?.linkedUserId || '');
-      if (!userId) return { ok: false, error: 'Chưa liên kết tài khoản nhân viên.' };
-      let tgTok = payload.rotate ? '' : localStorage.getItem(`orderqr_tg_user_${userId}`) || '';
-      if (!tgTok) {
-        tgTok = makeId('tgl');
-        localStorage.setItem(`orderqr_tg_login_${tgTok}`, userId);
-        localStorage.setItem(`orderqr_tg_user_${userId}`, tgTok);
-      }
-      const loginUrl = `${window.location.origin}/?tgLogin=${tgTok}`;
-      return { ok: true, loginUrl, rotated: !!payload.rotate };
-    }
-
-    case 'checkTelegramBotStatus': {
-      const deny = requireGeneral(); if (deny) return deny;
-      if (!db.hasTelegramToken) {
-        return {
-          ok: true,
-          configured: false,
-          alive: false,
-          savedUsername: db.settings.telegramBotUsername || '',
-          checkedAt: nowIso(),
-          error: 'Chưa cấu hình Bot Token (chế độ Local Dev).',
-        };
-      }
-      const uname = db.settings.telegramBotUsername || 'OrderQR_DemoBot';
-      return {
-        ok: true,
-        configured: true,
-        alive: true,
-        savedUsername: uname,
-        bot: { id: 123456789, firstName: 'OrderQR Bot (Local)', username: uname, canJoinGroups: true },
-        webhook: { url: '', pendingUpdateCount: 0, lastErrorMessage: '' },
-        checkedAt: nowIso(),
-      };
-    }
-
-    case 'checkTelegramBindStatus': {
-      return { ok: true, found: false };
-    }
-
-    case 'setTelegramWebhook': {
-      const deny = requireGeneral(); if (deny) return deny;
-      return {
-        ok: true,
-        webhook: { url: 'https://script.google.com/macros/s/LOCAL_DEMO/exec', pendingUpdateCount: 0, lastErrorMessage: '' },
-      };
-    }
-
-    case 'deleteTelegramWebhook': {
-      const deny = requireGeneral(); if (deny) return deny;
-      return {
-        ok: true,
-        webhook: { url: '', pendingUpdateCount: 0, lastErrorMessage: '' },
-      };
-    }
-
-    case 'updateTelegramBotProfile': {
-      const deny = requireGeneral(); if (deny) return deny;
-      const uname = db.settings.telegramBotUsername || 'OrderQR_DemoBot';
-      return {
-        ok: true,
-        configured: true,
-        alive: true,
-        savedUsername: uname,
-        bot: {
-          id: 123456789,
-          firstName: String(payload.name || 'OrderQR Bot (Local)'),
-          username: uname,
-          shortDescription: String(payload.shortDescription || ''),
-          description: String(payload.description || ''),
-          avatarUrl: '',
-          canJoinGroups: true,
-        },
-        webhook: { url: '', pendingUpdateCount: 0, lastErrorMessage: '' },
-        checkedAt: nowIso(),
-      };
-    }
-
-    case 'deleteTelegramConfig': {
-      const deny = requireGeneral(); if (deny) return deny;
-      db.hasTelegramToken = false;
-      db.settings.telegramBotUsername = '';
-      saveDb(db);
-      return {
-        ok: true,
-        configured: false,
-        alive: false,
-        savedUsername: '',
-        checkedAt: nowIso(),
-        error: 'Đã xóa cấu hình Bot Token.',
-      };
-    }
-
-    case 'saveTelegramToken': {
-      const deny = requireGeneral(); if (deny) return deny;
-      const rawToken = String(payload.botToken || '').trim();
-      const rawUsername = String(payload.botUsername || '').trim().replace(/^@/, '');
-      if (!rawToken && !db.hasTelegramToken) {
-        return { ok: false, error: 'Vui lòng nhập Bot Token lấy từ @BotFather.' };
-      }
-      db.hasTelegramToken = true;
-      const finalUsername = rawUsername || db.settings.telegramBotUsername || 'OrderQR_DemoBot';
-      db.settings.telegramBotUsername = finalUsername;
-      saveDb(db);
-      return {
-        ok: true,
-        configured: true,
-        alive: true,
-        savedUsername: finalUsername,
-        bot: { id: 123456789, firstName: 'OrderQR Bot (Local)', username: finalUsername, canJoinGroups: true },
-        webhook: { url: '', pendingUpdateCount: 0, lastErrorMessage: '' },
-        checkedAt: nowIso(),
-      };
-    }
-
-    case 'sendTelegramCard':
-      return { ok: true, sent: db.subscribers.filter((s) => s.status === 'approved').length, mode: 'local-preview' };
+    case 'sendTestPush':
+      return { ok: true, sentCount: 0 };
 
     case 'exportBackupJson': {
       const deny = requireGeneral(); if (deny) return deny;
@@ -1470,7 +1209,6 @@ export async function mockApiCall(action: string, payload: Record<string, any> =
           Documents: db.documents,
           Announcements: db.announcements,
           AuditLogs: db.auditLogs,
-          TelegramSubscribers: db.subscribers,
           Settings: [{ key: 'storeConfig', valueJson: JSON.stringify(db.settings) }],
         },
       };

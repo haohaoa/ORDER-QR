@@ -164,17 +164,14 @@ export interface AuditLog {
   detailJson: string;
 }
 
-export interface TelegramSubscriber {
-  chatId: string;
-  username: string;
-  firstName: string;
-  lastName: string;
-  status: 'pending' | 'approved' | 'rejected';
+export interface PushSubscriptionItem {
+  endpoint: string;
+  userId: string;
+  deviceLabel: string;
   notifyNewOrder: boolean;
   notifyStep: boolean;
   notifyIssue: boolean;
   notifyReport: boolean;
-  linkedUserId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -186,7 +183,6 @@ export interface StoreSettings {
   holidays: string[];
   dailyReportHour: number;
   slaCheckMinutes: number;
-  telegramBotUsername: string;
   skipEmptyReports: boolean;
   bankCode?: string;
   bankAccountNo?: string;
@@ -202,7 +198,7 @@ export type AppTab =
   | 'documents'
   | 'audit'
   | 'accounts'
-  | 'telegram'
+  | 'notifications'
   | 'backup';
 
 export const ROLE_PRESETS: Record<Exclude<RolePreset, 'custom'>, { label: string; desc: string; permissions: UserPermissions }> = {

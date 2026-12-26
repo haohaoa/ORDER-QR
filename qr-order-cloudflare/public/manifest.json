@@ -1,0 +1,19 @@
+{
+  "name": "OrderQR — Gọi món & Quản lý đơn",
+  "short_name": "OrderQR",
+  "description": "Hệ thống gọi món QR & quản lý đơn hàng siêu nhanh",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

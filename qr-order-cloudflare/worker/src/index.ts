@@ -1,9 +1,9 @@
 /**
  * OrderQR — Cloudflare Workers + D1 (SQLite) Backend
  * - Nhanh gấp 10–20 lần Google Apps Script (0.05–0.2s)
- * - Telegram Webhook trực tiếp (KHÔNG lỗi 302 Found, phản hồi tức thì)
+ * - Thông báo đẩy Web Push (PWA) trực tiếp tới điện thoại kể cả khi tắt màn hình (không cần Telegram)
  * - Khóa giá & số lượng phía server, chống hủy nhầm bàn còn đơn khác, chống spam 60s
- * - Hỗ trợ lưu ảnh qua URL / ImgBB (không cần thẻ) HOẶC Cloudflare R2 (tùy chọn)
+ * - Hỗ trợ lưu ảnh trực tiếp trên D1 (0đ) hoặc ImgBB / Cloudflare R2 (tùy chọn)
  */
 
 interface D1PreparedStatement {
@@ -25,7 +25,9 @@ interface Env {
   MEDIA_BUCKET?: R2Bucket;
   AUTH_SALT?: string;
   PUBLIC_APP_URL?: string;
-  TELEGRAM_BOT_TOKEN?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
   IMGBB_API_KEY?: string;
   MEDIA_PUBLIC_URL?: string;
 }
@@ -66,20 +68,8 @@ function toBool(v: unknown): boolean {
   return String(v ?? '').toLowerCase() === 'true' || String(v ?? '') === '1';
 }
 
-function escHtml(s: unknown): string {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 function formatVnd(n: unknown): string {
   return String(Math.round(Number(n || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + 'đ';
-}
-
-function formatVnTime(iso?: string): string {
-  const d = iso ? new Date(iso) : new Date();
-  const vn = new Date(d.getTime() + 7 * 3600000);
-  const hh = String(vn.getUTCHours()).padStart(2, '0');
-  const mm = String(vn.getUTCMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
 }
 
 function todayVnStr(): string {
@@ -128,7 +118,6 @@ async function getStoreConfig(env: Env): Promise<JsonObj> {
     currency: 'VND',
     dailyReportHour: 22,
     slaCheckMinutes: 15,
-    telegramBotUsername: '',
     skipEmptyReports: true,
     bankCode: '',
     bankAccountNo: '',
@@ -138,18 +127,13 @@ async function getStoreConfig(env: Env): Promise<JsonObj> {
   for (const r of results) {
     if (r.key === 'dailyReportHour' || r.key === 'slaCheckMinutes') cfg[r.key] = Number(r.value || 0);
     else if (r.key === 'skipEmptyReports') cfg[r.key] = toBool(r.value);
-    else if (!r.key.startsWith('tg_') && r.key !== 'TELEGRAM_BOT_TOKEN' && r.key !== 'ordersVersion') {
+    else if (!r.key.startsWith('tg_') && r.key !== 'TELEGRAM_BOT_TOKEN' && r.key !== 'telegramBotUsername' && r.key !== 'ordersVersion') {
       cfg[r.key] = r.value;
     }
   }
   const hols = await env.DB.prepare('SELECT holidayDate FROM Holidays').all<{ holidayDate: string }>();
   cfg.holidays = hols.results.map((h) => String(h.holidayDate));
   return cfg;
-}
-
-async function getBotToken(env: Env): Promise<string> {
-  if (env.TELEGRAM_BOT_TOKEN) return env.TELEGRAM_BOT_TOKEN;
-  return getSetting(env, 'TELEGRAM_BOT_TOKEN');
 }
 
 async function bumpOrdersVersion(env: Env, eventType: string, message: string): Promise<void> {
@@ -469,259 +453,213 @@ async function getOrderHydratedById(env: Env, id: string): Promise<JsonObj | nul
   return list[0] || null;
 }
 
-async function getAllSubscribersHydrated(env: Env): Promise<JsonObj[]> {
-  const [subsRes, linksRes] = await Promise.all([
-    env.DB.prepare('SELECT * FROM TelegramSubscribers ORDER BY createdAt DESC').all<JsonObj>(),
-    env.DB.prepare("SELECT key, value FROM Settings WHERE key LIKE 'tg_link_%'").all<{ key: string; value: string }>(),
-  ]);
-  const linkMap = new Map<string, string>();
-  for (const r of linksRes.results) linkMap.set(r.key.slice(8), String(r.value));
-  return subsRes.results.map((s) => {
-    const cid = String(s.chatId);
-    return {
-      chatId: cid,
-      username: String(s.username || ''),
-      firstName: String(s.firstName || ''),
-      lastName: String(s.lastName || ''),
-      status: String(s.status || 'pending'),
-      notifyNewOrder: toBool(s.notifyNewOrder),
-      notifyStep: toBool(s.notifyStep),
-      notifyIssue: toBool(s.notifyIssue),
-      notifyReport: toBool(s.notifyReport),
-      linkedUserId: linkMap.get(cid) || '',
-      createdAt: String(s.createdAt || ''),
-      updatedAt: String(s.updatedAt || ''),
-    };
-  });
-}
-
 /* ============================================================
- * TELEGRAM BOT HELPERS (NATIVE WEBHOOK — 0.5s!)
+ * WEB PUSH NOTIFICATIONS (RFC 8291 aes128gcm + RFC 8292 VAPID)
+ * Chạy 100% bằng Web Crypto API gốc của Cloudflare Workers (0 thư viện ngoài)
  * ============================================================ */
 
-async function tgCall(token: string, method: string, body?: unknown): Promise<JsonObj> {
-  const resp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: body ? 'POST' : 'GET',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  return (await resp.json().catch(() => ({ ok: false }))) as JsonObj;
+async function ensurePushTable(env: Env): Promise<void> {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS PushSubscriptions (
+      endpoint TEXT PRIMARY KEY,
+      userId TEXT DEFAULT '',
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      deviceLabel TEXT DEFAULT '',
+      notifyNewOrder INTEGER NOT NULL DEFAULT 1,
+      notifyStep INTEGER NOT NULL DEFAULT 1,
+      notifyIssue INTEGER NOT NULL DEFAULT 1,
+      notifyReport INTEGER NOT NULL DEFAULT 1,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    )`
+  ).run();
 }
 
-function buildOrderTgText(order: JsonObj, badge: string, footer: string): string {
-  const items = (order.items as JsonObj[]) || [];
-  const totalQty = items.reduce((s, it) => s + Number(it.quantity || 1), 0);
-  const lines: string[] = [
-    `${badge}  •  <b>${escHtml(String(order.tableName || 'Mang đi').toUpperCase())}</b>`,
-    '━━━━━━━━━━━━━━━━━━',
-    `<code>#${escHtml(order.orderCode)}</code>  •  ${formatVnTime(String(order.createdAt || ''))}`,
-  ];
-  if (order.guestName && order.guestName !== 'Khách QR') {
-    lines.push(`👤 Khách: <b>${escHtml(order.guestName)}</b>`);
+function b64uEncode(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function b64uDecode(str: string): Uint8Array {
+  const pad = '='.repeat((4 - (str.length % 4)) % 4);
+  const b64 = (str + pad).replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function concatBytes(...arrays: Uint8Array[]): Uint8Array {
+  const total = arrays.reduce((s, a) => s + a.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const a of arrays) {
+    out.set(a, offset);
+    offset += a.length;
   }
-  lines.push('', `📋 <b>DANH SÁCH MÓN (${totalQty} món)</b>`);
-  items.forEach((it, idx) => {
-    const qty = Number(it.quantity || 1);
-    const lp = Number(it.unitPrice || 0) * qty;
-    lines.push(`▸ <b>${qty}× ${escHtml(it.name)}</b>  —  ${formatVnd(lp)}`);
-    const opts = (it.selectedOptions as string[]) || [];
-    if (opts.length) lines.push(`   └ ${escHtml(opts.join(' • '))}`);
-    if (it.note) lines.push(`   └ <i>Ghi chú: ${escHtml(it.note)}</i>`);
-    if (idx < items.length - 1) lines.push('');
-  });
-  if (order.note) lines.push('', `📝 <b>Ghi chú đơn:</b> <i>${escHtml(order.note)}</i>`);
-  lines.push('━━━━━━━━━━━━━━━━━━', `💰 <b>TỔNG CỘNG: ${formatVnd(order.total)}</b>`);
-  if (footer) lines.push(footer);
-  return lines.join('\n');
+  return out;
 }
 
-async function sendOrderTgActionCard(env: Env, order: JsonObj, eventType: 'new_order' | 'step'): Promise<void> {
-  const token = await getBotToken(env);
-  if (!token) return;
-  const stepId = String(order.currentStepId || 'receive');
-  const [subs, users, wfs] = await Promise.all([
-    getAllSubscribersHydrated(env),
-    getAllUsersHydrated(env),
-    getAllWorkflowsHydrated(env),
-  ]);
-  const userById = new Map(users.map((u) => [u.id, u]));
-  const wf = wfs.find((w) => w.id === order.workflowId) || wfs.find((w) => w.active);
-  const steps = ((wf?.steps as JsonObj[]) || []).filter((s) => toBool(s.enabled)).sort((a, b) => Number(a.order) - Number(b.order));
-  const stepName = String(steps.find((s) => s.id === stepId)?.name || stepId);
+async function hmacSha256(keyBytes: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey('raw', keyBytes as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, data as BufferSource);
+  return new Uint8Array(sig);
+}
 
-  const badge = eventType === 'new_order' ? '🆕 <b>ĐƠN MỚI</b>' : '🔔 <b>CHUYỂN BƯỚC</b>';
-  const text = buildOrderTgText(order, badge, `⏳ <b>Đang chờ:</b> ${escHtml(stepName)}`);
-  const advLabel = stepId === 'receive' ? '✅ Duyệt & Chuyển Bếp' : stepId === 'kitchen' ? '🍽️ Xong món' : '✔️ Hoàn tất đơn';
+async function hkdfExpand(prk: Uint8Array, info: Uint8Array, length: number): Promise<Uint8Array> {
+  const input = concatBytes(info, new Uint8Array([1]));
+  const okm = await hmacSha256(prk, input);
+  return okm.slice(0, length);
+}
 
-  const targets = subs.filter((s) => {
-    if (s.status !== 'approved') return false;
-    if (eventType === 'new_order' && !s.notifyNewOrder) return false;
-    if (eventType === 'step' && !s.notifyStep) return false;
-    if (s.linkedUserId) {
-      const u = userById.get(String(s.linkedUserId));
+async function createVapidJwt(env: Env, endpoint: string): Promise<string> {
+  const pubRaw = b64uDecode(env.VAPID_PUBLIC_KEY || '');
+  if (pubRaw.length !== 65 || pubRaw[0] !== 0x04) throw new Error('VAPID_PUBLIC_KEY không hợp lệ.');
+  const x = b64uEncode(pubRaw.slice(1, 33));
+  const y = b64uEncode(pubRaw.slice(33, 65));
+  const jwk: JsonWebKey = { kty: 'EC', crv: 'P-256', x, y, d: env.VAPID_PRIVATE_KEY || '', ext: true };
+  const privateKey = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+
+  const origin = new URL(endpoint).origin;
+  const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
+  const header = b64uEncode(new TextEncoder().encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const payload = b64uEncode(
+    new TextEncoder().encode(JSON.stringify({ aud: origin, exp, sub: env.VAPID_SUBJECT || 'mailto:admin@orderqr.local' }))
+  );
+  const unsigned = `${header}.${payload}`;
+  const sigBuf = await crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    privateKey,
+    new TextEncoder().encode(unsigned)
+  );
+  return `${unsigned}.${b64uEncode(new Uint8Array(sigBuf))}`;
+}
+
+async function encryptWebPushPayload(p256dh: string, auth: string, payloadObj: unknown): Promise<Uint8Array> {
+  const uaPublic = b64uDecode(p256dh);
+  const authSecret = b64uDecode(auth);
+  const localKeys = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', localKeys.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPublic as BufferSource, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const sharedSecret = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, localKeys.privateKey, 256));
+
+  const enc = new TextEncoder();
+  const prkKey = await hmacSha256(authSecret, sharedSecret);
+  const keyInfo = concatBytes(enc.encode('WebPush: info\0'), uaPublic, asPublic);
+  const ikm = await hkdfExpand(prkKey, keyInfo, 32);
+
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hmacSha256(salt, ikm);
+  const cek = await hkdfExpand(prk, enc.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdfExpand(prk, enc.encode('Content-Encoding: nonce\0'), 12);
+
+  const plain = concatBytes(enc.encode(JSON.stringify(payloadObj)), new Uint8Array([2]));
+  const aesKey = await crypto.subtle.importKey('raw', cek as BufferSource, { name: 'AES-GCM' }, false, ['encrypt']);
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce as BufferSource, tagLength: 128 }, aesKey, plain as BufferSource));
+
+  const rs = new Uint8Array(4);
+  new DataView(rs.buffer).setUint32(0, 4096, false);
+  const idlen = new Uint8Array([asPublic.length]);
+  return concatBytes(salt, rs, idlen, asPublic, cipher);
+}
+
+interface PushSubRow {
+  endpoint: string;
+  userId: string;
+  p256dh: string;
+  auth: string;
+  deviceLabel: string;
+  notifyNewOrder: number;
+  notifyStep: number;
+  notifyIssue: number;
+  notifyReport: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+async function sendSingleWebPush(env: Env, sub: PushSubRow, payloadObj: { title: string; body: string; tag?: string; url?: string }): Promise<boolean> {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return false;
+  try {
+    const jwt = await createVapidJwt(env, sub.endpoint);
+    const body = await encryptWebPushPayload(sub.p256dh, sub.auth, payloadObj);
+    const resp = await fetch(sub.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`,
+        'Content-Encoding': 'aes128gcm',
+        'Content-Type': 'application/octet-stream',
+        TTL: '86400',
+        Urgency: 'high',
+      },
+      body: body as BodyInit,
+    });
+    if (resp.status === 404 || resp.status === 410) {
+      await env.DB.prepare('DELETE FROM PushSubscriptions WHERE endpoint = ?').bind(sub.endpoint).run().catch(() => null);
+      return false;
+    }
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function broadcastWebPush(
+  env: Env,
+  kind: 'new_order' | 'step' | 'issue' | 'report',
+  payloadObj: { title: string; body: string; tag?: string; url?: string },
+  requiredStepId?: string
+): Promise<number> {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return 0;
+  await ensurePushTable(env);
+  const { results } = await env.DB.prepare('SELECT * FROM PushSubscriptions').all<PushSubRow>();
+  if (!results.length) return 0;
+
+  let usersMap: Map<string, HydratedUser> | null = null;
+  if (requiredStepId) {
+    const users = await getAllUsersHydrated(env);
+    usersMap = new Map(users.map((u) => [u.id, u]));
+  }
+
+  const targets = results.filter((sub) => {
+    if (kind === 'new_order' && !toBool(sub.notifyNewOrder)) return false;
+    if (kind === 'step' && !toBool(sub.notifyStep)) return false;
+    if (kind === 'issue' && !toBool(sub.notifyIssue)) return false;
+    if (kind === 'report' && !toBool(sub.notifyReport)) return false;
+    if (requiredStepId && sub.userId && usersMap) {
+      const u = usersMap.get(sub.userId);
       if (!u || u.status !== 'active') return false;
-      return u.permissions.manageGeneral || u.permissions.steps.includes(stepId);
+      return u.permissions.manageGeneral || u.permissions.adminAccounts || u.permissions.steps.includes(requiredStepId);
     }
     return true;
   });
 
-  await Promise.all(
-    targets.map(async (s) => {
-      const canAct = Boolean(s.linkedUserId);
-      const body: JsonObj = { chat_id: String(s.chatId), text, parse_mode: 'HTML' };
-      if (canAct) {
-        const row1: JsonObj[] = [{ text: advLabel, callback_data: `ord_adv:${order.id}` }];
-        if (stepId !== 'payment') row1.push({ text: '❌ Hủy đơn', callback_data: `ord_can:${order.id}` });
-        body.reply_markup = { inline_keyboard: [row1] };
-      }
-      const res: JsonObj = await tgCall(token, 'sendMessage', body).catch(() => ({ ok: false }));
-      const result = res.result as { message_id?: number } | undefined;
-      if (res.ok && result?.message_id) {
-        await env.DB.prepare(
-          'INSERT INTO TelegramOrderMessages (id, orderId, chatId, messageId, canAct, stepId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        )
-          .bind(makeId('tom'), String(order.id), String(s.chatId), result.message_id, canAct ? 1 : 0, stepId, nowIso())
-          .run();
-      }
-    })
+  if (!targets.length) return 0;
+  const settled = await Promise.all(targets.map((s) => sendSingleWebPush(env, s, payloadObj)));
+  return settled.filter(Boolean).length;
+}
+
+async function sendOrderPushNotification(env: Env, order: JsonObj, kind: 'new_order' | 'step'): Promise<void> {
+  const items = (order.items as JsonObj[]) || [];
+  const totalQty = items.reduce((s, it) => s + Number(it.quantity || 1), 0);
+  const preview = items
+    .slice(0, 2)
+    .map((it) => `${Number(it.quantity || 1)}× ${String(it.name || '')}`)
+    .join(', ');
+  const tableName = String(order.tableName || 'Mang đi');
+  const title =
+    kind === 'new_order'
+      ? `🆕 Đơn mới • ${tableName}`
+      : `🔔 Chuyển bước • ${tableName}`;
+  const body = `${preview}${items.length > 2 ? ` (+${items.length - 2} món)` : ''} • ${totalQty} món • ${formatVnd(order.total)}`;
+  const appUrl = env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/` : '/';
+  await broadcastWebPush(
+    env,
+    kind,
+    { title, body, tag: `order-${String(order.id)}`, url: appUrl },
+    String(order.currentStepId || 'receive')
   );
-}
-
-async function syncOrderTgMessages(env: Env, order: JsonObj, badge: string, footer: string, keepButtons: boolean): Promise<void> {
-  const token = await getBotToken(env);
-  if (!token) return;
-  const { results } = await env.DB.prepare('SELECT chatId, messageId, canAct, stepId FROM TelegramOrderMessages WHERE orderId = ?')
-    .bind(String(order.id))
-    .all<{ chatId: string; messageId: number; canAct: number; stepId: string }>();
-  if (!results.length) return;
-  const text = buildOrderTgText(order, badge, footer);
-  await Promise.all(
-    results.map(async (m) => {
-      const body: JsonObj = { chat_id: m.chatId, message_id: m.messageId, text, parse_mode: 'HTML' };
-      if (keepButtons && toBool(m.canAct) && String(order.status) === 'processing') {
-        const st = String(order.currentStepId || m.stepId || 'receive');
-        const advLabel = st === 'receive' ? '✅ Duyệt & Chuyển Bếp' : st === 'kitchen' ? '🍽️ Xong món' : '✔️ Hoàn tất đơn';
-        const row1: JsonObj[] = [{ text: advLabel, callback_data: `ord_adv:${order.id}` }];
-        if (st !== 'payment') row1.push({ text: '❌ Hủy đơn', callback_data: `ord_can:${order.id}` });
-        body.reply_markup = { inline_keyboard: [row1] };
-      }
-      await tgCall(token, 'editMessageText', body).catch(() => null);
-    })
-  );
-  if (!keepButtons) {
-    await env.DB.prepare('DELETE FROM TelegramOrderMessages WHERE orderId = ?').bind(String(order.id)).run();
-  }
-}
-
-async function getOrCreateTgLoginToken(env: Env, userId: string, rotate = false): Promise<string> {
-  const key = `tg_login_token_${userId}`;
-  if (!rotate) {
-    const existing = await getSetting(env, key);
-    if (existing) return existing;
-  } else {
-    const prev = await getSetting(env, key);
-    if (prev) await delSetting(env, `tg_login_map_${prev}`);
-  }
-  const tok = crypto.randomUUID().replace(/-/g, '').slice(0, 24);
-  await setSetting(env, key, tok);
-  await setSetting(env, `tg_login_map_${tok}`, userId);
-  return tok;
-}
-
-async function sendTgLoginMessage(env: Env, token: string, chatId: string, fullName: string, roleText: string, loginUrl: string): Promise<JsonObj> {
-  await tgCall(token, 'setChatMenuButton', {
-    chat_id: Number(chatId) || chatId,
-    menu_button: { type: 'web_app', text: '🚀 Mở hệ thống', web_app: { url: loginUrl } },
-  }).catch(() => null);
-  const text =
-    `🔐 <b>TRUY CẬP HỆ THỐNG ORDERQR</b>\n━━━━━━━━━━━━━━━━━━\n` +
-    `👤 Tài khoản: <b>${escHtml(fullName)}</b>\n🏷 Quyền: <b>${escHtml(roleText)}</b>\n\n` +
-    `👉 Bấm nút bên dưới (hoặc nút <b>🚀 Mở hệ thống</b> cố định ở góc trái khung chat) để vào thẳng đúng tài khoản.`;
-  return tgCall(token, 'sendMessage', {
-    chat_id: chatId,
-    text,
-    parse_mode: 'HTML',
-    reply_markup: { inline_keyboard: [[{ text: '🚀 Mở hệ thống làm việc', url: loginUrl }]] },
-  });
-}
-
-async function processTelegramUpdate(env: Env, ctx: ExecutionContext, u: JsonObj): Promise<void> {
-  const token = await getBotToken(env);
-  if (!token) return;
-
-  if (u.callback_query) {
-    const cq = u.callback_query as JsonObj;
-    const cqId = String(cq.id);
-    const dataStr = String(cq.data || '');
-    const msg = cq.message as JsonObj | undefined;
-    const chatId = String((msg?.chat as JsonObj | undefined)?.id || (cq.from as JsonObj | undefined)?.id || '');
-    const sep = dataStr.indexOf(':');
-    if (sep === -1) return void (await tgCall(token, 'answerCallbackQuery', { callback_query_id: cqId, text: 'Không hợp lệ', show_alert: true }));
-    const act = dataStr.slice(0, sep);
-    const orderId = dataStr.slice(sep + 1);
-    const uid = await getSetting(env, `tg_link_${chatId}`);
-    if (!uid) return void (await tgCall(token, 'answerCallbackQuery', { callback_query_id: cqId, text: '⛔ Chưa được cấp quyền nhân viên.', show_alert: true }));
-    const uRow = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(uid).first<JsonObj>();
-    if (!uRow) return void (await tgCall(token, 'answerCallbackQuery', { callback_query_id: cqId, text: '⛔ Tài khoản không tồn tại.', show_alert: true }));
-    const user = await hydrateUser(env, uRow);
-    if (user.status !== 'active') return void (await tgCall(token, 'answerCallbackQuery', { callback_query_id: cqId, text: '⛔ Tài khoản đang bị khóa.', show_alert: true }));
-
-    if (act === 'ord_adv') {
-      const r = await handleAdvanceOrder(env, ctx, { orderId }, user);
-      await tgCall(token, 'answerCallbackQuery', {
-        callback_query_id: cqId,
-        text: r.ok ? '✅ Đã cập nhật đơn!' : String(r.error || 'Lỗi'),
-        show_alert: !r.ok,
-      });
-    } else if (act === 'ord_can') {
-      const r = await handleCancelOrder(env, ctx, { orderId, reason: `Hủy qua Telegram bởi ${user.fullName}` }, user);
-      await tgCall(token, 'answerCallbackQuery', {
-        callback_query_id: cqId,
-        text: r.ok ? '❌ Đã hủy đơn.' : String(r.error || 'Lỗi'),
-        show_alert: !r.ok,
-      });
-    }
-    return;
-  }
-
-  const msg = (u.message || u.edited_message) as JsonObj | undefined;
-  const chat = msg?.chat as JsonObj | undefined;
-  if (!msg || !chat) return;
-  const text = String(msg.text || '').trim();
-  if (!text.startsWith('/start')) return;
-
-  const chatId = String(chat.id);
-  const firstName = String(chat.first_name || '').trim();
-  const lastName = String(chat.last_name || '').trim();
-  const username = String(chat.username || '').trim();
-  const startArg = text.split(/\s+/)[1] || '';
-
-  const exists = await env.DB.prepare('SELECT chatId FROM TelegramSubscribers WHERE chatId = ?').bind(chatId).first();
-  if (!exists) {
-    const now = nowIso();
-    await env.DB.prepare(
-      'INSERT INTO TelegramSubscribers (chatId, username, firstName, lastName, status, notifyNewOrder, notifyStep, notifyIssue, notifyReport, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, 1, 1, 1, 1, ?, ?)'
-    )
-      .bind(chatId, username, firstName, lastName, 'pending', now, now)
-      .run();
-  }
-
-  if (startArg.startsWith('bind_')) {
-    const bindCode = startArg.replace(/[^a-zA-Z0-9_-]/g, '');
-    await setSetting(env, `tg_bind_${bindCode}`, JSON.stringify({ chatId, username, firstName, lastName, at: nowIso() }));
-    await tgCall(token, 'sendMessage', {
-      chat_id: chatId,
-      text: '✅ Đã gửi thông tin Telegram của bạn tới Chủ quán!\nVui lòng chờ Chủ quán xác nhận tạo tài khoản & gửi link đăng nhập.',
-    });
-    return;
-  }
-
-  if (!exists) {
-    await tgCall(token, 'sendMessage', {
-      chat_id: chatId,
-      text: '✅ Đã ghi nhận đăng ký nhận thông báo OrderQR!\nVui lòng chờ Admin duyệt trên trang quản trị.',
-    });
-  }
 }
 
 /* ============================================================
@@ -828,7 +766,7 @@ async function handleCreateOrder(env: Env, ctx: ExecutionContext, payload: JsonO
     checklist: {},
     issues: [],
   };
-  ctx.waitUntil(sendOrderTgActionCard(env, hydrated, 'new_order').catch(() => null));
+  ctx.waitUntil(sendOrderPushNotification(env, hydrated, 'new_order').catch(() => null));
   return { ok: true, order: hydrated };
 }
 
@@ -862,15 +800,8 @@ async function handleAdvanceOrder(env: Env, ctx: ExecutionContext, payload: Json
   await logAudit(env, user, 'ORDER_STEP_ADVANCE', 'order', String(order.id), `${order.orderCode} → ${nextStepId}`);
 
   const hydrated = await getOrderHydratedById(env, String(order.id));
-  if (hydrated) {
-    const badge = isLast ? '✅ <b>ĐÃ HOÀN TẤT</b>' : '✅ <b>ĐÃ DUYỆT / CHUYỂN BƯỚC</b>';
-    const footer = `👤 <b>Thực hiện:</b> ${escHtml(user.fullName)} lúc ${formatVnTime()}`;
-    ctx.waitUntil(
-      (async () => {
-        await syncOrderTgMessages(env, hydrated, badge, footer, false);
-        if (!isLast) await sendOrderTgActionCard(env, hydrated, 'step');
-      })().catch(() => null)
-    );
+  if (hydrated && !isLast) {
+    ctx.waitUntil(sendOrderPushNotification(env, hydrated, 'step').catch(() => null));
   }
   return { ok: true, order: hydrated };
 }
@@ -911,7 +842,12 @@ async function handleCancelOrder(env: Env, ctx: ExecutionContext, payload: JsonO
   const hydrated = await getOrderHydratedById(env, String(order.id));
   if (hydrated) {
     ctx.waitUntil(
-      syncOrderTgMessages(env, hydrated, '❌ <b>ĐÃ HỦY</b>', `❌ <b>Đã hủy bởi:</b> ${escHtml(user.fullName)} lúc ${formatVnTime()}\n📝 Lý do: ${escHtml(reason)}`, false).catch(() => null)
+      broadcastWebPush(env, 'issue', {
+        title: `❌ Đã hủy đơn ${String(order.orderCode)}`,
+        body: `${String(order.tableName || 'Mang đi')} • ${user.fullName}: ${reason}`,
+        tag: `order-${String(order.id)}`,
+        url: env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/` : '/',
+      }).catch(() => null)
     );
   }
   return { ok: true, order: hydrated };
@@ -981,12 +917,14 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       }
       const msgText = type === 'bill' ? 'Yêu cầu tính tiền' : 'Cần nhân viên hỗ trợ tại bàn';
       await bumpOrdersVersion(env, 'issue', `${type === 'bill' ? '💰 ' : '🔔 '}${tableName}: ${msgText}`);
-      const tgToken = await getBotToken(env);
-      if (tgToken) {
-        const subs = (await getAllSubscribersHydrated(env)).filter((s) => s.status === 'approved' && (s.notifyIssue || s.notifyNewOrder));
-        const text = `${type === 'bill' ? '💰 <b>YÊU CẦU TÍNH TIỀN</b>' : '🔔 <b>GỌI NHÂN VIÊN</b>'}  •  <b>${escHtml(tableName.toUpperCase())}</b>\n━━━━━━━━━━━━━━━━━━\n📌 Nội dung: <b>${escHtml(msgText)}</b>\n🕒 Lúc: ${formatVnTime()}`;
-        ctx.waitUntil(Promise.all(subs.map((s) => tgCall(tgToken, 'sendMessage', { chat_id: String(s.chatId), text, parse_mode: 'HTML' }).catch(() => null))));
-      }
+      ctx.waitUntil(
+        broadcastWebPush(env, 'issue', {
+          title: `${type === 'bill' ? '💰 Yêu cầu tính tiền' : '🔔 Gọi nhân viên'} • ${tableName}`,
+          body: msgText,
+          tag: `call-${tableId || tableName}-${type}`,
+          url: env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/` : '/',
+        }).catch(() => null)
+      );
       return { ok: true, cooldownLeft: 60 };
     }
 
@@ -1014,7 +952,13 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           if (!other) await env.DB.prepare("UPDATE Tables SET status = 'available', activeOrderId = '', updatedAt = ? WHERE id = ?").bind(now, String(ord.tableId)).run();
         }
         await bumpOrdersVersion(env, 'update', `Khách đã hủy đơn ${String(ord.orderCode)}`);
-        ctx.waitUntil(syncOrderTgMessages(env, ord, '❌ <b>KHÁCH ĐÃ HỦY ĐƠN</b>', `🚫 Khách hủy món cuối (<b>${escHtml(removed.name)}</b>) lúc ${formatVnTime()}`, false).catch(() => null));
+        ctx.waitUntil(
+          broadcastWebPush(env, 'issue', {
+            title: `🚫 Khách hủy đơn ${String(ord.orderCode)}`,
+            body: `${String(ord.tableName || 'Mang đi')} • Hủy món cuối: ${String(removed.name)}`,
+            tag: `order-${orderId}`,
+          }).catch(() => null)
+        );
         return { ok: true, cancelled: true, orderId };
       }
       const stmts: D1PreparedStatement[] = [env.DB.prepare('DELETE FROM OrderItems WHERE orderId = ?').bind(orderId)];
@@ -1030,7 +974,6 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       stmts.push(env.DB.prepare('UPDATE Orders SET subtotal = ?, total = ?, updatedAt = ? WHERE id = ?').bind(subtotal, total, now, orderId));
       await env.DB.batch(stmts);
       await bumpOrdersVersion(env, 'update', `Khách hủy món "${String(removed.name)}"`);
-      ctx.waitUntil(syncOrderTgMessages(env, { ...ord, items: remaining, subtotal, total }, '🆕 <b>ĐƠN MỚI (ĐÃ CẬP NHẬT)</b>', `✂️ Khách vừa hủy món <b>${escHtml(removed.name)}</b> lúc ${formatVnTime()}`, true).catch(() => null));
       return { ok: true, cancelled: false, orderId, subtotal, total, items: remaining, updatedAt: now };
     }
 
@@ -1049,42 +992,6 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const user = await hydrateUser(env, u);
       await logAudit(env, user, 'USER_LOGIN', 'user', user.id, 'Đăng nhập hệ thống');
       return { ok: true, token: sessTok, user };
-    }
-
-    case 'authLoginByTelegramToken': {
-      const tgTok = String(payload.tgLogin || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
-      const userId = await getSetting(env, `tg_login_map_${tgTok}`);
-      if (!userId) return { ok: false, error: 'Link đăng nhập đã hết hiệu lực hoặc đã đổi link mới.' };
-      const u = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(userId).first<JsonObj>();
-      if (!u || u.status !== 'active') return { ok: false, error: 'Tài khoản đã bị khóa hoặc không tồn tại.' };
-      const sessTok = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
-      await env.DB.prepare('INSERT INTO Sessions (token, userId, email, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?)')
-        .bind(sessTok, String(u.id), String(u.email), new Date(Date.now() + 7 * 86400000).toISOString(), nowIso())
-        .run();
-      const user = await hydrateUser(env, u);
-      const isMgr = user.permissions.manageGeneral || user.permissions.adminAccounts;
-      const appUrl = env.PUBLIC_APP_URL || '';
-      const initialData = isMgr
-        ? {
-            tab: 'dashboard',
-            appUrl,
-            orders: await getAllOrdersHydrated(env),
-            workflows: await getAllWorkflowsHydrated(env),
-            announcements: (await env.DB.prepare('SELECT * FROM Announcements ORDER BY pinned DESC, createdAt DESC').all<JsonObj>()).results.map((a) => ({ ...a, pinned: toBool(a.pinned) })),
-            settings: await getStoreConfig(env),
-            syncedAt: nowIso(),
-          }
-        : {
-            tab: 'tables',
-            appUrl,
-            tables: (await env.DB.prepare('SELECT * FROM Tables ORDER BY code ASC').all<JsonObj>()).results,
-            orders: await getActiveOrdersHydrated(env),
-            menu: await getAllMenuHydrated(env),
-            workflows: await getAllWorkflowsHydrated(env),
-            settings: await getStoreConfig(env),
-            syncedAt: nowIso(),
-          };
-      return { ok: true, token: sessTok, user, initialData };
     }
 
     case 'authLogout':
@@ -1157,15 +1064,23 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         if (requireAdmin()) return requireAdmin()!;
         res.users = await getAllUsersHydrated(env);
         res.workflows = await getAllWorkflowsHydrated(env);
-        res.subscribers = await getAllSubscribersHydrated(env);
         res.settings = await getStoreConfig(env);
-      } else if (tab === 'telegram') {
-        if (requireGeneral()) return requireGeneral()!;
-        res.subscribers = await getAllSubscribersHydrated(env);
-        res.users = await getAllUsersHydrated(env);
-        res.workflows = await getAllWorkflowsHydrated(env);
+      } else if (tab === 'notifications') {
+        await ensurePushTable(env);
+        const { results } = await env.DB.prepare('SELECT endpoint, userId, deviceLabel, notifyNewOrder, notifyStep, notifyIssue, notifyReport, createdAt, updatedAt FROM PushSubscriptions ORDER BY updatedAt DESC').all<JsonObj>();
+        res.vapidPublicKey = env.VAPID_PUBLIC_KEY || '';
+        res.pushSubscriptions = results.map((s) => ({
+          endpoint: String(s.endpoint),
+          userId: String(s.userId || ''),
+          deviceLabel: String(s.deviceLabel || 'Thiết bị'),
+          notifyNewOrder: toBool(s.notifyNewOrder),
+          notifyStep: toBool(s.notifyStep),
+          notifyIssue: toBool(s.notifyIssue),
+          notifyReport: toBool(s.notifyReport),
+          createdAt: String(s.createdAt || ''),
+          updatedAt: String(s.updatedAt || ''),
+        }));
         res.settings = await getStoreConfig(env);
-        res.hasToken = Boolean(await getBotToken(env));
       } else if (tab === 'backup') {
         if (requireGeneral()) return requireGeneral()!;
         res.orders = await getAllOrdersHydrated(env);
@@ -1224,7 +1139,6 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       await env.DB.batch(stmts);
       await bumpOrdersVersion(env, 'update', `Sửa món đơn ${String(ord.orderCode)}`);
       const hydrated = await getOrderHydratedById(env, orderId);
-      if (hydrated) ctx.waitUntil(syncOrderTgMessages(env, hydrated, '✏️ <b>ĐƠN ĐÃ CHỈNH SỬA</b>', `👤 Cập nhật bởi <b>${escHtml(user.fullName)}</b> lúc ${formatVnTime()}`, hydrated.status === 'processing').catch(() => null));
       return { ok: true, order: hydrated };
     }
 
@@ -1392,7 +1306,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
 
     case 'saveSettings': {
       if (requireGeneral()) return requireGeneral()!;
-      const keys = ['storeName', 'tagline', 'currency', 'dailyReportHour', 'slaCheckMinutes', 'telegramBotUsername', 'skipEmptyReports', 'bankCode', 'bankAccountNo', 'bankAccountName'];
+      const keys = ['storeName', 'tagline', 'currency', 'dailyReportHour', 'slaCheckMinutes', 'skipEmptyReports', 'bankCode', 'bankAccountNo', 'bankAccountName'];
       for (const k of keys) {
         if (payload[k] !== undefined) await setSetting(env, k, String(payload[k]));
       }
@@ -1479,186 +1393,100 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       return { ok: true, users: await getAllUsersHydrated(env) };
     }
 
-    // Telegram Admin & QR Onboarding
-    case 'checkTelegramBotStatus': {
-      if (requireGeneral()) return requireGeneral()!;
-      const tgToken = await getBotToken(env);
-      const savedUsername = await getSetting(env, 'telegramBotUsername');
-      if (!tgToken) return { ok: true, configured: false, alive: false, savedUsername, checkedAt: nowIso(), error: 'Chưa cấu hình Bot Token.' };
-      const me = await tgCall(tgToken, 'getMe');
-      if (!me.ok) return { ok: true, configured: true, alive: false, savedUsername, checkedAt: nowIso(), error: String(me.description || 'Token không hợp lệ') };
-      const bot = me.result as JsonObj;
-      const wh = await tgCall(tgToken, 'getWebhookInfo');
-      const whr = (wh.result as JsonObj) || {};
+    // Web Push Notifications (PWA — iOS/Android/Desktop)
+    case 'getVapidPublicKey':
+      return { ok: true, publicKey: env.VAPID_PUBLIC_KEY || '' };
+
+    case 'savePushSubscription': {
+      await ensurePushTable(env);
+      const sub = (payload.subscription || {}) as { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+      const endpoint = String(sub.endpoint || '').trim();
+      const p256dh = String(sub.keys?.p256dh || '').trim();
+      const auth = String(sub.keys?.auth || '').trim();
+      if (!endpoint || !p256dh || !auth) return { ok: false, error: 'Thông tin đăng ký thông báo không hợp lệ.' };
+      const deviceLabel = String(payload.deviceLabel || `${user.fullName}`).slice(0, 120);
+      const now = nowIso();
+      await env.DB.prepare(
+        `INSERT INTO PushSubscriptions (endpoint, userId, p256dh, auth, deviceLabel, notifyNewOrder, notifyStep, notifyIssue, notifyReport, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(endpoint) DO UPDATE SET
+           userId = excluded.userId,
+           p256dh = excluded.p256dh,
+           auth = excluded.auth,
+           deviceLabel = excluded.deviceLabel,
+           notifyNewOrder = excluded.notifyNewOrder,
+           notifyStep = excluded.notifyStep,
+           notifyIssue = excluded.notifyIssue,
+           notifyReport = excluded.notifyReport,
+           updatedAt = excluded.updatedAt`
+      )
+        .bind(
+          endpoint,
+          user.id,
+          p256dh,
+          auth,
+          deviceLabel,
+          payload.notifyNewOrder !== false ? 1 : 0,
+          payload.notifyStep !== false ? 1 : 0,
+          payload.notifyIssue !== false ? 1 : 0,
+          payload.notifyReport !== false ? 1 : 0,
+          now,
+          now
+        )
+        .run();
+      return { ok: true, endpoint };
+    }
+
+    case 'deletePushSubscription': {
+      await ensurePushTable(env);
+      const endpoint = String(payload.endpoint || '').trim();
+      if (!endpoint) return { ok: false, error: 'Thiếu endpoint.' };
+      await env.DB.prepare('DELETE FROM PushSubscriptions WHERE endpoint = ?').bind(endpoint).run();
+      return { ok: true };
+    }
+
+    case 'listPushSubscriptions': {
+      await ensurePushTable(env);
+      const { results } = await env.DB.prepare(
+        'SELECT endpoint, userId, deviceLabel, notifyNewOrder, notifyStep, notifyIssue, notifyReport, createdAt, updatedAt FROM PushSubscriptions ORDER BY updatedAt DESC'
+      ).all<JsonObj>();
       return {
         ok: true,
-        configured: true,
-        alive: true,
-        savedUsername,
-        bot: { id: bot.id, firstName: bot.first_name, username: bot.username },
-        webhook: { url: String(whr.url || ''), pendingUpdateCount: Number(whr.pending_update_count || 0), lastErrorMessage: String(whr.last_error_message || '') },
-        checkedAt: nowIso(),
+        vapidPublicKey: env.VAPID_PUBLIC_KEY || '',
+        pushSubscriptions: results.map((s) => ({
+          endpoint: String(s.endpoint),
+          userId: String(s.userId || ''),
+          deviceLabel: String(s.deviceLabel || 'Thiết bị'),
+          notifyNewOrder: toBool(s.notifyNewOrder),
+          notifyStep: toBool(s.notifyStep),
+          notifyIssue: toBool(s.notifyIssue),
+          notifyReport: toBool(s.notifyReport),
+          createdAt: String(s.createdAt || ''),
+          updatedAt: String(s.updatedAt || ''),
+        })),
       };
     }
 
-    case 'saveTelegramToken': {
-      if (requireGeneral()) return requireGeneral()!;
-      const rawTok = String(payload.botToken || '').trim() || (await getBotToken(env));
-      if (!rawTok) return { ok: false, error: 'Vui lòng nhập Bot Token.' };
-      const me = await tgCall(rawTok, 'getMe');
-      if (!me.ok) return { ok: false, error: `Token không hợp lệ: ${String(me.description || '')}` };
-      const bot = me.result as JsonObj;
-      await setSetting(env, 'TELEGRAM_BOT_TOKEN', rawTok);
-      await setSetting(env, 'telegramBotUsername', String(bot.username || ''));
-      // Trên Cloudflare Worker KHÔNG bị lỗi 302 -> tự động kích hoạt Webhook siêu tốc luôn!
-      let webhook = { url: '', pendingUpdateCount: 0, lastErrorMessage: '' };
-      if (workerOrigin && workerOrigin.startsWith('https://')) {
-        const whUrl = `${workerOrigin}/telegram/webhook`;
-        await tgCall(rawTok, 'setWebhook', { url: whUrl, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false }).catch(() => null);
-        const wh: JsonObj = await tgCall(rawTok, 'getWebhookInfo').catch(() => ({ ok: false }));
-        const whr = (wh.result as JsonObj) || {};
-        webhook = { url: String(whr.url || whUrl), pendingUpdateCount: Number(whr.pending_update_count || 0), lastErrorMessage: String(whr.last_error_message || '') };
+    case 'sendTestPush': {
+      await ensurePushTable(env);
+      const endpoint = String(payload.endpoint || '').trim();
+      const targetMsg = {
+        title: '🔔 OrderQR — Thử thông báo thành công!',
+        body: `Thiết bị của ${user.fullName} đã nhận được thông báo đẩy nền.`,
+        tag: 'orderqr-test',
+        url: env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/` : '/',
+      };
+      if (endpoint) {
+        const sub = await env.DB.prepare('SELECT * FROM PushSubscriptions WHERE endpoint = ?').bind(endpoint).first<PushSubRow>();
+        if (!sub) return { ok: false, error: 'Không tìm thấy thiết bị này. Vui lòng bật lại thông báo.' };
+        const sent = await sendSingleWebPush(env, sub, targetMsg);
+        return sent ? { ok: true, sentCount: 1 } : { ok: false, error: 'Gửi thử thất bại (thiết bị đã hủy quyền hoặc hết hạn).' };
       }
-      return { ok: true, configured: true, alive: true, bot: { id: bot.id, firstName: bot.first_name, username: bot.username }, webhook, checkedAt: nowIso() };
+      const sentCount = await broadcastWebPush(env, 'issue', targetMsg);
+      return sentCount > 0
+        ? { ok: true, sentCount }
+        : { ok: false, error: 'Chưa có thiết bị nào đang bật thông báo.' };
     }
-
-    case 'setTelegramWebhook': {
-      if (requireGeneral()) return requireGeneral()!;
-      const tgToken = await getBotToken(env);
-      const url = String(payload.webhookUrl || '').trim();
-      if (!tgToken || !url.startsWith('https://')) return { ok: false, error: 'Thiếu Bot Token hoặc URL Webhook HTTPS.' };
-      const res = await tgCall(tgToken, 'setWebhook', { url, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false });
-      if (!res.ok) return { ok: false, error: String(res.description || 'Không bật được Webhook.') };
-      const wh = await tgCall(tgToken, 'getWebhookInfo');
-      return { ok: true, webhook: { url: String((wh.result as JsonObj)?.url || url), pendingUpdateCount: 0, lastErrorMessage: '' } };
-    }
-
-    case 'deleteTelegramWebhook': {
-      if (requireGeneral()) return requireGeneral()!;
-      const tgToken = await getBotToken(env);
-      if (tgToken) await tgCall(tgToken, 'deleteWebhook', { drop_pending_updates: false });
-      return { ok: true, webhook: { url: '', pendingUpdateCount: 0, lastErrorMessage: '' } };
-    }
-
-    case 'deleteTelegramConfig': {
-      if (requireGeneral()) return requireGeneral()!;
-      const tgToken = await getBotToken(env);
-      if (tgToken) await tgCall(tgToken, 'deleteWebhook', { drop_pending_updates: false });
-      await delSetting(env, 'TELEGRAM_BOT_TOKEN');
-      await delSetting(env, 'telegramBotUsername');
-      return { ok: true, configured: false, alive: false, savedUsername: '', checkedAt: nowIso() };
-    }
-
-    case 'updateTelegramBotProfile': {
-      if (requireGeneral()) return requireGeneral()!;
-      const tgToken = await getBotToken(env);
-      if (!tgToken) return { ok: false, error: 'Chưa cấu hình Bot Token.' };
-      if (payload.name) await tgCall(tgToken, 'setMyName', { name: String(payload.name).slice(0, 64) });
-      if (payload.shortDescription !== undefined) await tgCall(tgToken, 'setMyShortDescription', { short_description: String(payload.shortDescription).slice(0, 120) });
-      if (payload.description !== undefined) await tgCall(tgToken, 'setMyDescription', { description: String(payload.description).slice(0, 512) });
-      return handleApi(env, ctx, 'checkTelegramBotStatus', {}, token);
-    }
-
-    case 'checkTelegramBindStatus': {
-      if (requireAdmin()) return requireAdmin()!;
-      const bindCode = String(payload.bindCode || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
-      const raw = await getSetting(env, `tg_bind_${bindCode}`);
-      if (raw) return { ok: true, found: true, profile: JSON.parse(raw) };
-
-      // Dự phòng tự chữa: nếu Webhook chưa trỏ vào Cloudflare Worker thì kéo getUpdates bắt ngay người vừa quét QR rồi bật Webhook!
-      const tgToken = await getBotToken(env);
-      if (tgToken) {
-        const wh: JsonObj = await tgCall(tgToken, 'getWebhookInfo').catch(() => ({ ok: false }));
-        const curWhUrl = String((wh.result as JsonObj)?.url || '');
-        const expectedWhUrl = workerOrigin && workerOrigin.startsWith('https://') ? `${workerOrigin}/telegram/webhook` : '';
-        if (!curWhUrl) {
-          const upd: JsonObj = await tgCall(tgToken, 'getUpdates', { timeout: 0, allowed_updates: ['message', 'callback_query'] }).catch(() => ({ ok: false }));
-          const list = (upd.result as JsonObj[]) || [];
-          let lastId = 0;
-          for (const u of list) {
-            if (Number(u.update_id) > lastId) lastId = Number(u.update_id);
-            await processTelegramUpdate(env, ctx, u);
-          }
-          if (lastId > 0) await tgCall(tgToken, 'getUpdates', { offset: lastId + 1, timeout: 0 }).catch(() => null);
-          if (expectedWhUrl) {
-            await tgCall(tgToken, 'setWebhook', { url: expectedWhUrl, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false }).catch(() => null);
-          }
-          const rawAfter = await getSetting(env, `tg_bind_${bindCode}`);
-          if (rawAfter) return { ok: true, found: true, profile: JSON.parse(rawAfter) };
-        } else if (expectedWhUrl && curWhUrl !== expectedWhUrl) {
-          await tgCall(tgToken, 'setWebhook', { url: expectedWhUrl, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false }).catch(() => null);
-        }
-      }
-      return { ok: true, found: false };
-    }
-
-    case 'createStaffFromTelegram': {
-      if (requireGeneral()) return requireGeneral()!;
-      const chatId = String(payload.chatId || '').trim();
-      const now = nowIso();
-      const userId = makeId('usr');
-      const email = String(payload.email || `tg_${chatId}@orderqr.local`).trim().toLowerCase();
-      const perms = (payload.permissions as { steps?: string[]; manageGeneral?: boolean; adminAccounts?: boolean }) || {};
-      const stmts: D1PreparedStatement[] = [
-        env.DB.prepare('INSERT INTO Users (id, email, fullName, department, passwordHash, status, rolePreset, permManageGeneral, permAdminAccounts, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(userId, email, String(payload.fullName || 'Nhân viên'), String(payload.department || 'Nhân viên'), await hashPassword(env, crypto.randomUUID()), 'active', String(payload.rolePreset || 'kitchen'), perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, now, now),
-        env.DB.prepare("UPDATE TelegramSubscribers SET status = 'approved', notifyNewOrder = ?, notifyStep = ?, notifyIssue = ?, notifyReport = ?, updatedAt = ? WHERE chatId = ?")
-          .bind(payload.notifyNewOrder !== false ? 1 : 0, payload.notifyStep !== false ? 1 : 0, payload.notifyIssue !== false ? 1 : 0, payload.notifyReport ? 1 : 0, now, chatId),
-      ];
-      for (const st of perms.steps || []) stmts.push(env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), userId, st));
-      await env.DB.batch(stmts);
-      await setSetting(env, `tg_link_${chatId}`, userId);
-
-      const tgLoginTok = await getOrCreateTgLoginToken(env, userId, false);
-      const loginUrl = env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/?tgLogin=${tgLoginTok}` : '';
-      let sent = false;
-      const tgToken = await getBotToken(env);
-      if (tgToken && loginUrl && payload.sendLink !== false) {
-        const sr = await sendTgLoginMessage(env, tgToken, chatId, String(payload.fullName || 'Nhân viên'), String(payload.department || 'Nhân viên'), loginUrl);
-        sent = Boolean(sr.ok);
-      }
-      return { ok: true, users: await getAllUsersHydrated(env), subscribers: await getAllSubscribersHydrated(env), loginUrl, sent };
-    }
-
-    case 'sendTelegramLoginLink': {
-      if (requireGeneral()) return requireGeneral()!;
-      const chatId = String(payload.chatId || '').trim();
-      const userId = String(payload.userId || (await getSetting(env, `tg_link_${chatId}`)) || '');
-      const u = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(userId).first<JsonObj>();
-      if (!u || !env.PUBLIC_APP_URL) return { ok: false, error: 'Thiếu tài khoản hoặc PUBLIC_APP_URL.' };
-      const tgToken = await getBotToken(env);
-      if (!tgToken) return { ok: false, error: 'Chưa cấu hình Bot Token.' };
-      const tok = await getOrCreateTgLoginToken(env, userId, Boolean(payload.rotate));
-      const loginUrl = `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/?tgLogin=${tok}`;
-      const sr = await sendTgLoginMessage(env, tgToken, chatId, String(u.fullName), String(u.department || u.rolePreset), loginUrl);
-      return sr.ok ? { ok: true, loginUrl } : { ok: false, error: String(sr.description || 'Gửi thất bại.') };
-    }
-
-    case 'updateTelegramSubscriber': {
-      if (requireGeneral()) return requireGeneral()!;
-      const cid = String(payload.chatId || '');
-      await env.DB.prepare('UPDATE TelegramSubscribers SET status = ?, notifyNewOrder = ?, notifyStep = ?, notifyIssue = ?, notifyReport = ?, updatedAt = ? WHERE chatId = ?')
-        .bind(String(payload.status || 'approved'), payload.notifyNewOrder ? 1 : 0, payload.notifyStep ? 1 : 0, payload.notifyIssue ? 1 : 0, payload.notifyReport ? 1 : 0, nowIso(), cid)
-        .run();
-      return { ok: true, subscribers: await getAllSubscribersHydrated(env) };
-    }
-    case 'deleteTelegramSubscriber': {
-      if (requireGeneral()) return requireGeneral()!;
-      const cid = String(payload.chatId || '');
-      await env.DB.prepare('DELETE FROM TelegramSubscribers WHERE chatId = ?').bind(cid).run();
-      await delSetting(env, `tg_link_${cid}`);
-      return { ok: true, subscribers: await getAllSubscribersHydrated(env) };
-    }
-    case 'linkTelegramUser': {
-      if (requireGeneral()) return requireGeneral()!;
-      const cid = String(payload.chatId || '');
-      const uid = String(payload.userId || '');
-      if (uid) await setSetting(env, `tg_link_${cid}`, uid);
-      else await delSetting(env, `tg_link_${cid}`);
-      return { ok: true, subscribers: await getAllSubscribersHydrated(env) };
-    }
-    case 'syncTelegram':
-      return { ok: true, added: 0, subscribers: await getAllSubscribersHydrated(env), note: 'Cloudflare Worker nhận tin trực tiếp qua Webhook (tức thì, không cần đồng bộ tay).' };
 
     default:
       return { ok: false, error: `Hành động chưa được hỗ trợ trên Cloudflare Worker: ${action}` };
@@ -1675,7 +1503,7 @@ export default {
 
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/') {
-      return json({ ok: true, service: 'OrderQR Cloudflare Worker + D1', time: nowIso() });
+      return json({ ok: true, service: 'OrderQR Cloudflare Worker + D1 + Web Push', time: nowIso() });
     }
 
     // Phục vụ ảnh món ăn lưu trong D1 kèm cache CDN Cloudflare vĩnh viễn
@@ -1704,11 +1532,6 @@ export default {
     if (request.method === 'POST') {
       try {
         const body = (await request.json()) as JsonObj;
-        // Telegram Webhook trực tiếp (trả 200 OK ngay tức thì!)
-        if (url.pathname === '/telegram/webhook' || body.update_id !== undefined) {
-          ctx.waitUntil(processTelegramUpdate(env, ctx, body).catch(() => null));
-          return new Response('OK', { status: 200 });
-        }
         const res = await handleApi(env, ctx, String(body.action || ''), (body.payload as JsonObj) || {}, String(body.token || ''), url.origin);
         return json(res);
       } catch (err) {
@@ -1720,21 +1543,20 @@ export default {
   },
 
   async scheduled(event: ScheduledEvent, env: Env): Promise<void> {
-    const token = await getBotToken(env);
-    if (!token) return;
-    const subs = (await getAllSubscribersHydrated(env)).filter((s) => s.status === 'approved' && (s.notifyReport || s.notifyIssue));
-    if (!subs.length) return;
-
     if (event.cron === '0 15 * * *') {
-      // Báo cáo chốt ca 22:00 giờ VN (15:00 UTC)
+      // Báo cáo chốt ca 22:00 giờ VN (15:00 UTC) qua Web Push
       const today = todayVnStr();
       const stats = await env.DB.prepare(
         "SELECT COUNT(*) AS cnt, COALESCE(SUM(total), 0) AS rev FROM Orders WHERE substr(createdAt, 1, 10) = ? AND status != 'cancelled'"
       )
         .bind(today)
         .first<{ cnt: number; rev: number }>();
-      const text = `📊 <b>BÁO CÁO CHỐT CA ${today}</b>\n━━━━━━━━━━━━━━━━━━\n🧾 Tổng đơn: <b>${stats?.cnt || 0}</b>\n💰 Doanh thu: <b>${formatVnd(stats?.rev || 0)}</b>`;
-      await Promise.all(subs.filter((s) => s.notifyReport).map((s) => tgCall(token, 'sendMessage', { chat_id: String(s.chatId), text, parse_mode: 'HTML' }).catch(() => null)));
+      await broadcastWebPush(env, 'report', {
+        title: `📊 Báo cáo chốt ca ${today}`,
+        body: `Tổng đơn: ${stats?.cnt || 0} • Doanh thu: ${formatVnd(stats?.rev || 0)}`,
+        tag: `report-${today}`,
+        url: env.PUBLIC_APP_URL ? `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/` : '/',
+      });
     }
   },
 };

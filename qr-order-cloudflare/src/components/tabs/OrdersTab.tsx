@@ -19,7 +19,6 @@ import { apiRequest } from '../../services/api';
 import type { MenuItem, Order, OrderItem, User, Workflow } from '../../types';
 import { canPerformStep, elapsedMinutes, formatDateTime, formatNumberInput, formatVnd, getActiveWorkflowSteps, isLeanWorkflow, parseNumberInput } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
-import { useTelegramCardSender } from '../TelegramCardCapture';
 
 interface OrdersTabProps {
   user: User;
@@ -41,7 +40,6 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   onOrdersBulkUpdate,
 }) => {
   const { confirm, prompt, toast } = useDialog();
-  const { sendCard, HiddenCardNode } = useTelegramCardSender();
   const [filter, setFilter] = useState<string>('all');
 
   // Edit Order Items modal
@@ -114,18 +112,6 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
     }
     if (res.order && onOrderUpdated) onOrderUpdated(res.order);
     toast(`Đã chuyển ${order.orderCode} sang "${nextStepName}"`, 'success');
-    void sendCard({
-      eventType: 'step',
-      badge: 'CẬP NHẬT ĐƠN HÀNG',
-      title: order.orderCode,
-      subtitle: `${order.tableName} • Bởi ${user.fullName}`,
-      lines: [
-        { label: 'Chuyển sang', value: nextStepName },
-        { label: 'Số món', value: `${order.items.reduce((s, i) => s + i.quantity, 0)} món` },
-      ],
-      totalText: formatVnd(order.total),
-      caption: `✅ Đơn <b>${order.orderCode}</b> (${order.tableName}) đã chuyển sang: <b>${nextStepName}</b>`,
-    });
     void onRefresh();
   };
 
@@ -165,18 +151,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
       toast(res.error || 'Không thể báo cáo sự cố', 'error');
       return;
     }
-    toast('Đã ghi nhận sự cố & gửi cảnh báo Telegram!', 'warning');
-    void sendCard({
-      eventType: 'issue',
-      badge: 'SỰ CỐ / HẾT MÓN',
-      title: order.orderCode,
-      subtitle: `${order.tableName} • Báo bởi ${user.fullName}`,
-      lines: [
-        { label: 'Nội dung', value: message.trim() },
-        { label: 'Tại bước', value: order.currentStepId },
-      ],
-      caption: `⚠️ <b>SỰ CỐ ĐƠN ${order.orderCode}</b> (${order.tableName})\n${message.trim()}`,
-    });
+    toast('Đã ghi nhận sự cố & gửi thông báo đẩy!', 'warning');
     onRefresh();
   };
 
@@ -318,7 +293,6 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
 
   return (
     <div className="space-y-2.5 sm:space-y-5">
-      {HiddenCardNode}
 
       {/* Filter pills đồng bộ động theo các bước ĐANG BẬT — gọn 1 dòng vuốt ngang kiểu ShopeeFood */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
