@@ -7,6 +7,7 @@ import { AppShell } from './components/AppShell';
 import { AuthView } from './components/AuthView';
 import { BrandSplash } from './components/BrandSplash';
 import { GuestOrderView } from './components/GuestOrderView';
+import { SuperStorePicker } from './components/SuperStorePicker';
 import { TabSkeleton } from './components/TabSkeleton';
 import { AccountsTab } from './components/tabs/AccountsTab';
 import { AuditTab } from './components/tabs/AuditTab';
@@ -558,10 +559,9 @@ const MainApp: React.FC = () => {
   };
 
   const handleEnterStore = (store: StoreItem, keepCurrentTab = false) => {
-    const nextId = store.id === 'store_default' ? '' : store.id;
-    setActiveStore(nextId, nextId ? store.name : '');
-    setSuperStoreId(nextId);
-    setSuperStoreName(nextId ? store.name : '');
+    setActiveStore(store.id, store.name);
+    setSuperStoreId(store.id);
+    setSuperStoreName(store.name);
     removeCache(CACHE_KEYS.STAFF_WORKSPACE);
     setOrders([]);
     setTables([]);
@@ -575,6 +575,18 @@ const MainApp: React.FC = () => {
       void loadTab(activeTab, true);
     }
     toast(`Đang quản lý quán "${store.name}"`, 'success');
+  };
+
+  const handleClearSelectedStore = () => {
+    setActiveStore('', '');
+    setSuperStoreId('');
+    setSuperStoreName('');
+    removeCache(CACHE_KEYS.STAFF_WORKSPACE);
+    setOrders([]);
+    setTables([]);
+    setMenu([]);
+    setCategories([]);
+    setUsers([]);
   };
 
   if (view === 'booting') {
@@ -595,6 +607,8 @@ const MainApp: React.FC = () => {
   }
 
   const noPermissions = !hasAnyWritePermission(user.permissions);
+  const isGlobalSystemTab = activeTab === 'stores' || activeTab === 'quota' || activeTab === 'notifications';
+  const needsStoreSelection = Boolean(user.isSuperAdmin && !isGlobalSystemTab && !superStoreId);
 
   return (
     <AppShell
@@ -608,38 +622,25 @@ const MainApp: React.FC = () => {
       onRefresh={() => loadTab(activeTab)}
       bellEnabled={bellEnabled}
       onToggleBell={handleToggleBell}
-      storeName={settings?.storeName || 'OrderQR Bistro'}
+      storeName={superStoreName || settings?.storeName || 'OrderQR'}
     >
-      {user.isSuperAdmin && superStoreId && (
+      {user.isSuperAdmin && superStoreId && !isGlobalSystemTab && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
           <span>
-            🏪 Đang quản lý quán: <b>{superStoreName || settings?.storeName || superStoreId}</b> (dữ liệu hoàn toàn tách biệt với quán khác)
+            🏪 Đang quản lý quán: <b>{superStoreName || settings?.storeName || superStoreId}</b>
           </span>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => handleSelectTab('stores')}
+              onClick={handleClearSelectedStore}
               className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
             >
               Đổi quán
             </button>
             <button
-              onClick={() =>
-                handleEnterStore({
-                  id: 'store_default',
-                  slug: 'default',
-                  name: 'OrderQR Bistro',
-                  ownerName: '',
-                  ownerPhone: '',
-                  status: 'active',
-                  plan: 'pro',
-                  expiresAt: '',
-                  createdAt: '',
-                  updatedAt: '',
-                })
-              }
+              onClick={() => handleSelectTab('stores')}
               className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-600 cursor-pointer"
             >
-              Về quán gốc
+              Quản lý Quán
             </button>
           </div>
         </div>
@@ -665,7 +666,9 @@ const MainApp: React.FC = () => {
         </div>
       )}
 
-      {tabLoading ? (
+      {needsStoreSelection ? (
+        <SuperStorePicker onSelectStore={(st) => handleEnterStore(st, true)} />
+      ) : tabLoading ? (
         <div key={`skel-${activeTab}`} className="tab-fade-in">
           <TabSkeleton tab={activeTab} />
         </div>
@@ -703,8 +706,6 @@ const MainApp: React.FC = () => {
               workflows={workflows}
               settings={settings}
               appUrl={appUrl}
-              activeStoreId={superStoreId}
-              onSelectStore={(st) => handleEnterStore(st, true)}
               onRefresh={() => loadTab('tables')}
               onOrderUpdated={patchOrderLocal}
               onOrdersBulkUpdate={patchOrdersManyLocal}
