@@ -921,7 +921,7 @@ async function handleCancelOrder(env: Env, ctx: ExecutionContext, payload: JsonO
  * API ROUTER
  * ============================================================ */
 
-async function handleApi(env: Env, ctx: ExecutionContext, action: string, payload: JsonObj, token: string): Promise<JsonObj> {
+async function handleApi(env: Env, ctx: ExecutionContext, action: string, payload: JsonObj, token: string, workerOrigin = ''): Promise<JsonObj> {
   await ensureDefaultAdmin(env);
 
   // Public actions
@@ -1470,7 +1470,16 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const bot = me.result as JsonObj;
       await setSetting(env, 'TELEGRAM_BOT_TOKEN', rawTok);
       await setSetting(env, 'telegramBotUsername', String(bot.username || ''));
-      return { ok: true, configured: true, alive: true, bot: { id: bot.id, firstName: bot.first_name, username: bot.username }, checkedAt: nowIso() };
+      // Trên Cloudflare Worker KHÔNG bị lỗi 302 -> tự động kích hoạt Webhook siêu tốc luôn!
+      let webhook = { url: '', pendingUpdateCount: 0, lastErrorMessage: '' };
+      if (workerOrigin && workerOrigin.startsWith('https://')) {
+        const whUrl = `${workerOrigin}/telegram/webhook`;
+        await tgCall(rawTok, 'setWebhook', { url: whUrl, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false }).catch(() => null);
+        const wh: JsonObj = await tgCall(rawTok, 'getWebhookInfo').catch(() => ({ ok: false }));
+        const whr = (wh.result as JsonObj) || {};
+        webhook = { url: String(whr.url || whUrl), pendingUpdateCount: Number(whr.pending_update_count || 0), lastErrorMessage: String(whr.last_error_message || '') };
+      }
+      return { ok: true, configured: true, alive: true, bot: { id: bot.id, firstName: bot.first_name, username: bot.username }, webhook, checkedAt: nowIso() };
     }
 
     case 'setTelegramWebhook': {
@@ -1514,8 +1523,33 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       if (requireAdmin()) return requireAdmin()!;
       const bindCode = String(payload.bindCode || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
       const raw = await getSetting(env, `tg_bind_${bindCode}`);
-      if (!raw) return { ok: true, found: false };
-      return { ok: true, found: true, profile: JSON.parse(raw) };
+      if (raw) return { ok: true, found: true, profile: JSON.parse(raw) };
+
+      // Dự phòng tự chữa: nếu Webhook chưa trỏ vào Cloudflare Worker thì kéo getUpdates bắt ngay người vừa quét QR rồi bật Webhook!
+      const tgToken = await getBotToken(env);
+      if (tgToken) {
+        const wh: JsonObj = await tgCall(tgToken, 'getWebhookInfo').catch(() => ({ ok: false }));
+        const curWhUrl = String((wh.result as JsonObj)?.url || '');
+        const expectedWhUrl = workerOrigin && workerOrigin.startsWith('https://') ? `${workerOrigin}/telegram/webhook` : '';
+        if (!curWhUrl) {
+          const upd: JsonObj = await tgCall(tgToken, 'getUpdates', { timeout: 0, allowed_updates: ['message', 'callback_query'] }).catch(() => ({ ok: false }));
+          const list = (upd.result as JsonObj[]) || [];
+          let lastId = 0;
+          for (const u of list) {
+            if (Number(u.update_id) > lastId) lastId = Number(u.update_id);
+            await processTelegramUpdate(env, ctx, u);
+          }
+          if (lastId > 0) await tgCall(tgToken, 'getUpdates', { offset: lastId + 1, timeout: 0 }).catch(() => null);
+          if (expectedWhUrl) {
+            await tgCall(tgToken, 'setWebhook', { url: expectedWhUrl, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false }).catch(() => null);
+          }
+          const rawAfter = await getSetting(env, `tg_bind_${bindCode}`);
+          if (rawAfter) return { ok: true, found: true, profile: JSON.parse(rawAfter) };
+        } else if (expectedWhUrl && curWhUrl !== expectedWhUrl) {
+          await tgCall(tgToken, 'setWebhook', { url: expectedWhUrl, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false }).catch(() => null);
+        }
+      }
+      return { ok: true, found: false };
     }
 
     case 'createStaffFromTelegram': {
@@ -1612,7 +1646,7 @@ export default {
           ctx.waitUntil(processTelegramUpdate(env, ctx, body).catch(() => null));
           return new Response('OK', { status: 200 });
         }
-        const res = await handleApi(env, ctx, String(body.action || ''), (body.payload as JsonObj) || {}, String(body.token || ''));
+        const res = await handleApi(env, ctx, String(body.action || ''), (body.payload as JsonObj) || {}, String(body.token || ''), url.origin);
         return json(res);
       } catch (err) {
         return json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500);
