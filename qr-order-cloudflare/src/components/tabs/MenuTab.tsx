@@ -113,7 +113,7 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
         setEditing((prev) =>
           prev ? { ...prev, imagesList: [...prev.imagesList, ...uploadedUrls] } : prev
         );
-        toast(`Đã tải thành công ${uploadedUrls.length} ảnh lên Drive!`, 'success');
+        toast(`Đã tải thành công ${uploadedUrls.length} ảnh!`, 'success');
       }
     } finally {
       setUploading(false);
@@ -273,13 +273,31 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
 
   const handleSaveDish = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing?.name) return;
+    if (!editing) return;
+    const dishName = String(editing.name || '').trim();
+    if (!dishName) {
+      toast('Vui lòng nhập Tên món ăn!', 'warning');
+      return;
+    }
     if (!editing.category || !editing.category.trim()) {
       toast('Bắt buộc chọn loại thực đơn cho món ăn! Nếu chưa có loại, hãy bấm "+ Tạo loại mới".', 'warning');
       setShowQuickCat(true);
       return;
     }
+    const price = Number(editing.price || 0);
+    if (Number.isNaN(price) || price <= 0) {
+      toast('Vui lòng nhập Giá bán lớn hơn 0 ₫!', 'warning');
+      return;
+    }
     const cleanImgs = editing.imagesList.map(normalizeDriveImageUrl).filter(Boolean);
+    if (cleanImgs.length === 0) {
+      toast('Bắt buộc tải lên ít nhất 1 hình ảnh cho món ăn!', 'warning');
+      return;
+    }
+    if (uploading) {
+      toast('Ảnh đang tải lên, vui lòng đợi xong rồi mới bấm Lưu!', 'info');
+      return;
+    }
     const cleanOptions = (editing.options || [])
       .map((g) => ({
         name: g.name.trim(),
@@ -292,7 +310,7 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
 
     const payload = {
       id: editing.id,
-      name: editing.name.trim(),
+      name: dishName,
       category: editing.category.trim(),
       price: Number(editing.price || 0),
       description: editing.description || '',
@@ -342,7 +360,7 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
               onClick={() => setCatModalOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
             >
-              <FolderPlus className="h-4 w-4" /> Quản lý loại ({categories.length})
+              <FolderPlus className="h-4 w-4" /> Thêm / Sửa loại ({categories.length})
             </button>
             <button
               onClick={() => openNewDish(selectedCategory)}
@@ -372,6 +390,19 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
             </button>
           );
         })}
+        {canManage && (
+          <button
+            onClick={() => {
+              setEditingCatId(null);
+              setCatName('');
+              setCatDesc('');
+              setCatModalOpen(true);
+            }}
+            className="shrink-0 inline-flex items-center gap-1 rounded-xl border border-dashed border-amber-400 bg-amber-50/70 px-3 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" /> Loại mới
+          </button>
+        )}
       </div>
 
       {/* Grouped dishes */}
@@ -391,12 +422,41 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
                   </span>
                 </h2>
                 {canManage && (
-                  <button
-                    onClick={() => openNewDish(categoryName)}
-                    className="text-xs font-semibold text-amber-700 hover:text-amber-900 cursor-pointer"
-                  >
-                    + Thêm vào loại này
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {(() => {
+                      const catObj = categories.find((c) => c.name === categoryName);
+                      if (!catObj) return null;
+                      return (
+                        <>
+                          <button
+                            onClick={() => {
+                              setEditingCatId(catObj.id);
+                              setCatName(catObj.name);
+                              setCatDesc(catObj.description || '');
+                              setCatModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                            title="Sửa tên loại"
+                          >
+                            <Pencil className="h-3 w-3" /> Sửa
+                          </button>
+                          <button
+                            onClick={() => void handleDeleteCategory(catObj)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            title="Xóa loại"
+                          >
+                            <Trash2 className="h-3 w-3" /> Xóa
+                          </button>
+                        </>
+                      );
+                    })()}
+                    <button
+                      onClick={() => openNewDish(categoryName)}
+                      className="text-xs font-semibold text-amber-700 hover:text-amber-900 cursor-pointer"
+                    >
+                      + Thêm món
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -664,7 +724,7 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-700">
-                  Hình ảnh món ({editing.imagesList.length} ảnh — chọn nhiều ảnh cùng lúc)
+                  Hình ảnh món <span className="text-rose-600">*</span> ({editing.imagesList.length} ảnh — chọn nhiều ảnh cùng lúc)
                 </label>
                 <label className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400 cursor-pointer">
                   <Upload className="h-3.5 w-3.5" />

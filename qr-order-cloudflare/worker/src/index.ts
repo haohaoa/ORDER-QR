@@ -1272,28 +1272,52 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       if (requireGeneral()) return requireGeneral()!;
       const now = nowIso();
       const id = String(payload.id || makeId('cat'));
+      const newName = String(payload.name || '').trim();
+      if (!newName) return { ok: false, error: 'Tên loại sản phẩm không được để trống.' };
+      const existingCat = await env.DB.prepare('SELECT name FROM MenuCategories WHERE id = ?').bind(id).first<{ name: string }>();
       await env.DB.prepare(
         'INSERT INTO MenuCategories (id, name, sortOrder, description, updatedAt) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, sortOrder = excluded.sortOrder, description = excluded.description, updatedAt = excluded.updatedAt'
       )
-        .bind(id, String(payload.name || '').trim(), Number(payload.sortOrder || 1), String(payload.description || ''), now)
+        .bind(id, newName, Number(payload.sortOrder || 1), String(payload.description || ''), now)
         .run();
+      // Nếu đổi tên loại -> tự động đồng bộ tên loại cho tất cả món đang thuộc loại đó
+      if (existingCat && existingCat.name && existingCat.name !== newName) {
+        await env.DB.prepare('UPDATE MenuItems SET category = ?, updatedAt = ? WHERE category = ?')
+          .bind(newName, now, existingCat.name)
+          .run();
+      }
       return { ok: true, categories: (await env.DB.prepare('SELECT * FROM MenuCategories ORDER BY sortOrder ASC').all<JsonObj>()).results };
     }
     case 'deleteMenuCategory': {
       if (requireGeneral()) return requireGeneral()!;
-      await env.DB.prepare('DELETE FROM MenuCategories WHERE id = ?').bind(String(payload.id || '')).run();
-      return { ok: true };
+      const id = String(payload.id || '');
+      const existingCat = await env.DB.prepare('SELECT name FROM MenuCategories WHERE id = ?').bind(id).first<{ name: string }>();
+      if (existingCat?.name) {
+        const cnt = await env.DB.prepare('SELECT COUNT(*) AS c FROM MenuItems WHERE category = ?').bind(existingCat.name).first<{ c: number }>();
+        if (cnt && Number(cnt.c) > 0) {
+          return { ok: false, error: `Còn ${cnt.c} món thuộc loại "${existingCat.name}". Vui lòng chuyển hoặc xóa món trước.` };
+        }
+      }
+      await env.DB.prepare('DELETE FROM MenuCategories WHERE id = ?').bind(id).run();
+      return { ok: true, categories: (await env.DB.prepare('SELECT * FROM MenuCategories ORDER BY sortOrder ASC').all<JsonObj>()).results };
     }
 
     case 'saveMenuItem': {
       if (requireGeneral()) return requireGeneral()!;
       const now = nowIso();
       const id = String(payload.id || makeId('m'));
-      const imgs = Array.isArray(payload.images) ? payload.images.map((u) => String(u || '').trim()).filter(Boolean) : payload.imageUrl ? [String(payload.imageUrl)] : [];
+      const name = String(payload.name || '').trim();
+      const category = String(payload.category || '').trim();
+      const price = Number(payload.price || 0);
+      const imgs = Array.isArray(payload.images) ? payload.images.map((u) => String(u || '').trim()).filter(Boolean) : payload.imageUrl ? [String(payload.imageUrl).trim()] : [];
+      if (!name) return { ok: false, error: 'Vui lòng nhập tên món ăn.' };
+      if (!category) return { ok: false, error: 'Vui lòng chọn loại thực đơn cho món ăn.' };
+      if (Number.isNaN(price) || price <= 0) return { ok: false, error: 'Giá bán món ăn phải lớn hơn 0 ₫.' };
+      if (imgs.length === 0) return { ok: false, error: 'Bắt buộc có ít nhất 1 hình ảnh cho món ăn.' };
       const stmts: D1PreparedStatement[] = [
         env.DB.prepare(
           'INSERT INTO MenuItems (id, name, category, price, description, imageUrl, available, featured, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, category = excluded.category, price = excluded.price, description = excluded.description, imageUrl = excluded.imageUrl, available = excluded.available, featured = excluded.featured, updatedAt = excluded.updatedAt'
-        ).bind(id, String(payload.name || '').trim(), String(payload.category || 'Khác'), Number(payload.price || 0), String(payload.description || ''), imgs[0] || '', payload.available !== false ? 1 : 0, payload.featured ? 1 : 0, now),
+        ).bind(id, name, category, price, String(payload.description || ''), imgs[0], payload.available !== false ? 1 : 0, payload.featured ? 1 : 0, now),
         env.DB.prepare('DELETE FROM MenuItemImages WHERE menuItemId = ?').bind(id),
         env.DB.prepare('DELETE FROM MenuOptionChoices WHERE groupId IN (SELECT id FROM MenuOptionGroups WHERE menuItemId = ?)').bind(id),
         env.DB.prepare('DELETE FROM MenuOptionGroups WHERE menuItemId = ?').bind(id),
