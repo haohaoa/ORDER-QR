@@ -1,7 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle } from 'lucide-react';
-import { subscribeMutationLoading, type MutationLoadingState } from '../services/api';
+import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 
 interface DialogState {
   type: 'alert' | 'confirm' | 'prompt';
@@ -34,13 +33,6 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [inputValue, setInputValue] = useState('');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [loadingState, setLoadingState] = useState<MutationLoadingState>({
-    active: false,
-    count: 0,
-    label: '',
-  });
-
-  useEffect(() => subscribeMutationLoading(setLoadingState), []);
 
   const toast = useCallback((message: string, type: ToastItem['type'] = 'info') => {
     const id = `${Date.now()}_${Math.random()}`;
@@ -164,49 +156,6 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               </div>
             </motion.div>
           </div>
-        )}
-      </AnimatePresence>
-
-      {/* Global Mutation Loading Overlay — khóa nhấp liên tục trên toàn hệ thống */}
-      <AnimatePresence>
-        {loadingState.active && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.14 }}
-            className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/52 backdrop-blur-md cursor-wait pointer-events-auto select-none"
-            aria-busy="true"
-            aria-live="polite"
-          >
-            {/* Animated top progress bar */}
-            <div className="fixed top-0 left-0 right-0 h-1 overflow-hidden bg-slate-900/20">
-              <motion.div
-                initial={{ x: '-100%' }}
-                animate={{ x: '100%' }}
-                transition={{ repeat: Infinity, duration: 1.05, ease: 'easeInOut' }}
-                className="h-full w-1/2 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500"
-              />
-            </div>
-
-            <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              transition={{ duration: 0.14 }}
-              className="mx-4 flex items-center gap-3.5 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-2xl"
-            >
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                <Loader2 className="h-5 w-5 animate-spin" />
-              </div>
-              <div>
-                <div className="text-sm font-extrabold text-slate-900">{loadingState.label}</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  Vui lòng chờ giây lát, tránh nhấn liên tục...
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
         )}
       </AnimatePresence>
 
