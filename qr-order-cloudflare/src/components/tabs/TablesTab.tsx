@@ -14,14 +14,16 @@ import {
   Printer,
   QrCode,
   Receipt,
+  RefreshCw,
   RotateCcw,
+  Store,
   Trash2,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
-import type { MenuItem, Order, OrderItem, StoreSettings, TableItem, User, Workflow } from '../../types';
-import { buildVietQrUrl, canPerformStep, elapsedMinutes, formatDateTime, formatVnd, isLeanWorkflow, VN_BANKS } from '../../utils/format';
+import type { MenuItem, Order, OrderItem, StoreItem, StoreSettings, TableItem, User, Workflow } from '../../types';
+import { buildVietQrUrl, canPerformStep, elapsedMinutes, formatDateTime, formatNumber, formatVnd, isLeanWorkflow, VN_BANKS } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
 import { PrintBillModal } from '../PrintBillModal';
 import type { PrintDocType, PrintReceiptPayload } from '../../utils/printReceipt';
@@ -34,6 +36,8 @@ interface TablesTabProps {
   workflows: Workflow[];
   settings: StoreSettings | null;
   appUrl?: string;
+  activeStoreId?: string;
+  onSelectStore?: (store: StoreItem) => void;
   onRefresh: () => void;
   onOrderUpdated?: (order: Order) => void;
   onOrdersBulkUpdate?: (updater: (prev: Order[]) => Order[]) => void;
@@ -50,12 +54,32 @@ export const TablesTab: React.FC<TablesTabProps> = ({
   workflows,
   settings,
   appUrl,
+  activeStoreId,
+  onSelectStore,
   onRefresh,
   onOrderUpdated,
   onOrdersBulkUpdate,
   onTablePatched,
 }) => {
   const { confirm, toast } = useDialog();
+  const isSuper = Boolean(user.isSuperAdmin && onSelectStore);
+  const [adminStores, setAdminStores] = useState<StoreItem[]>([]);
+  const [storesLoading, setStoresLoading] = useState(false);
+  // Super Admin khi vào trang Bàn: phải chọn quán trước rồi mới hiển thị bàn của quán đó
+  const [showStorePicker, setShowStorePicker] = useState<boolean>(() => isSuper && !activeStoreId);
+
+  const loadAdminStores = async () => {
+    if (!isSuper) return;
+    setStoresLoading(true);
+    const res = await apiRequest<{ stores?: StoreItem[] }>('listStores');
+    setStoresLoading(false);
+    if (res.ok && res.stores) setAdminStores(res.stores);
+  };
+
+  useEffect(() => {
+    if (isSuper) void loadAdminStores();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSuper]);
   const leanMode = useMemo(() => isLeanWorkflow(workflows), [workflows]);
   // Ở Mô hình Tinh gọn: bước xác nhận là 'kitchen' (Bếp làm TẤT CẢ thay nhân viên!)
   // Ở Mô hình Trung (Quán nhỏ): bước xác nhận là 'receive' (Nhân viên làm, Bếp chỉ nấu)
@@ -679,8 +703,107 @@ export const TablesTab: React.FC<TablesTabProps> = ({
     memo: transferMemo,
   });
 
+  // Nếu Super Admin chưa chọn quán -> hiển thị danh sách quán để chọn trước
+  if (isSuper && showStorePicker) {
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base sm:text-lg font-extrabold text-slate-900">Chọn quán để xem Bàn &amp; Mã QR</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Chọn 1 quán bên dưới để xem danh sách bàn, đơn chờ duyệt và in mã QR riêng của quán đó.
+            </p>
+          </div>
+          <button
+            onClick={() => void loadAdminStores()}
+            disabled={storesLoading}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${storesLoading ? 'animate-spin text-amber-600' : ''}`} />
+            Tải lại
+          </button>
+        </div>
+
+        {storesLoading && adminStores.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
+            Đang tải danh sách quán...
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {adminStores.map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => {
+                  onSelectStore?.(st);
+                  setShowStorePicker(false);
+                }}
+                className="text-left rounded-2xl border border-slate-200 bg-white p-4 shadow-xs hover:border-amber-400 hover:ring-2 hover:ring-amber-100 transition cursor-pointer space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-amber-400">
+                      <Store className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-extrabold text-slate-900">{st.name}</div>
+                      <div className="truncate text-[11px] text-slate-500">?store={st.slug}</div>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      st.status === 'active'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                    }`}
+                  >
+                    {st.status === 'active' ? 'Hoạt động' : 'Đã khóa'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+                  <div className="rounded-xl bg-slate-50 py-1.5">
+                    <div className="font-black text-slate-900">{formatNumber(st.counts?.tables || 0)}</div>
+                    <div className="text-[10px] text-slate-500">Bàn QR</div>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 py-1.5">
+                    <div className="font-black text-slate-900">{formatNumber(st.counts?.menu || 0)}</div>
+                    <div className="text-[10px] text-slate-500">Món ăn</div>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 py-1.5">
+                    <div className="font-black text-slate-900">{formatNumber(st.counts?.orders || 0)}</div>
+                    <div className="text-[10px] text-slate-500">Đơn hàng</div>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
+      {isSuper && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs">
+          <div className="flex items-center gap-2 text-xs min-w-0">
+            <Store className="h-4 w-4 text-amber-600 shrink-0" />
+            <span className="text-slate-500">Đang xem bàn của quán:</span>
+            <b className="truncate text-slate-900">{settings?.storeName || 'OrderQR Bistro'}</b>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              void loadAdminStores();
+              setShowStorePicker(true);
+            }}
+            className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Chọn quán khác
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] sm:text-xs">
           <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 font-bold text-emerald-700">

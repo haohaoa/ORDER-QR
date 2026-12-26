@@ -557,7 +557,7 @@ const MainApp: React.FC = () => {
     setView('login');
   };
 
-  const handleEnterStore = (store: StoreItem) => {
+  const handleEnterStore = (store: StoreItem, keepCurrentTab = false) => {
     const nextId = store.id === 'store_default' ? '' : store.id;
     setActiveStore(nextId, nextId ? store.name : '');
     setSuperStoreId(nextId);
@@ -568,8 +568,12 @@ const MainApp: React.FC = () => {
     setMenu([]);
     setCategories([]);
     setUsers([]);
-    setActiveTab('dashboard');
-    void loadInitial();
+    if (!keepCurrentTab) {
+      setActiveTab('dashboard');
+      void loadInitial();
+    } else {
+      void loadTab(activeTab, true);
+    }
     toast(`Đang quản lý quán "${store.name}"`, 'success');
   };
 
@@ -699,6 +703,8 @@ const MainApp: React.FC = () => {
               workflows={workflows}
               settings={settings}
               appUrl={appUrl}
+              activeStoreId={superStoreId}
+              onSelectStore={(st) => handleEnterStore(st, true)}
               onRefresh={() => loadTab('tables')}
               onOrderUpdated={patchOrderLocal}
               onOrdersBulkUpdate={patchOrdersManyLocal}

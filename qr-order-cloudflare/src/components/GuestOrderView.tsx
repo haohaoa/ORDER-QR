@@ -17,7 +17,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { apiRequest } from '../services/api';
+import { apiRequest, getGuestStoreSlugFromUrl } from '../services/api';
 import type { Announcement, MenuItem, Order, StoreSettings, TableItem, Workflow } from '../types';
 import { formatTimeShort, formatVnd, normalizeDriveImageUrl } from '../utils/format';
 import { CACHE_KEYS, readCache, writeCache } from '../utils/cache';
@@ -42,6 +42,10 @@ interface GuestOrderViewProps {
 export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode, onOpenStaffLogin }) => {
   const { confirm, toast } = useDialog();
 
+  // Tách biệt bộ nhớ tạm theo TỪNG QUÁN (slug) để quét Quán B không bao giờ hiện tên/menu của Quán A!
+  const storeSlug = getGuestStoreSlugFromUrl() || 'default';
+  const cacheKey = `${CACHE_KEYS.PUBLIC_MENU}_${storeSlug}`;
+
   // Chống spam nút Gọi NV / Tính tiền: 60 giây chỉ gọi được 1 lần
   const [supportCooldown, setSupportCooldown] = useState(0);
   const [billCooldown, setBillCooldown] = useState(0);
@@ -54,16 +58,23 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
     return () => window.clearInterval(t);
   }, [supportCooldown, billCooldown]);
 
-  const [loading, setLoading] = useState(() => !readCache(CACHE_KEYS.PUBLIC_MENU));
+  const initialStoreCache = readCache<{
+    menu?: MenuItem[];
+    tables?: TableItem[];
+    announcements?: Announcement[];
+    settings?: StoreSettings | null;
+  }>(cacheKey);
+
+  const [loading, setLoading] = useState(() => !initialStoreCache?.menu?.length);
   const [refreshingOrders, setRefreshingOrders] = useState(false);
-  const [menu, setMenu] = useState<MenuItem[]>(() => readCache<{ menu?: MenuItem[] }>(CACHE_KEYS.PUBLIC_MENU)?.menu || []);
-  const [tables, setTables] = useState<TableItem[]>(() => readCache<{ tables?: TableItem[] }>(CACHE_KEYS.PUBLIC_MENU)?.tables || []);
+  const [menu, setMenu] = useState<MenuItem[]>(() => initialStoreCache?.menu || []);
+  const [tables, setTables] = useState<TableItem[]>(() => initialStoreCache?.tables || []);
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>(
-    () => readCache<{ announcements?: Announcement[] }>(CACHE_KEYS.PUBLIC_MENU)?.announcements || []
+    () => initialStoreCache?.announcements || []
   );
   const [settings, setSettings] = useState<StoreSettings | null>(
-    () => readCache<{ settings?: StoreSettings | null }>(CACHE_KEYS.PUBLIC_MENU)?.settings || null
+    () => initialStoreCache?.settings || null
   );
   const [tableOrders, setTableOrders] = useState<Order[]>([]);
   const [selectedTableCode, setSelectedTableCode] = useState(initialTableCode);
@@ -87,21 +98,26 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
   const [orderNote, setOrderNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Tải SIÊU NHANH theo cơ chế SWR: nếu đã có cache thì hiện NGAY (0ms) và âm thầm cập nhật ngầm bên dưới
+  // Tải SIÊU NHANH theo cơ chế SWR riêng từng quán
   const loadMenuFast = async () => {
-    const hasCached = Boolean(readCache<{ menu?: MenuItem[] }>(CACHE_KEYS.PUBLIC_MENU)?.menu?.length);
+    const hasCached = Boolean(readCache<{ menu?: MenuItem[] }>(cacheKey)?.menu?.length);
     if (!hasCached) setLoading(true);
     const res = await apiRequest('getPublicData');
     if (res.ok) {
       const nextMenu = res.menu || [];
       const nextTables = res.tables || [];
       const nextAnnouncements = res.announcements || [];
-      const nextSettings = res.settings || null;
+      const nextSettings: StoreSettings | null = res.settings
+        ? { ...res.settings, storeName: res.settings.storeName || res.store?.name || 'OrderQR' }
+        : res.store?.name
+        ? ({ storeName: res.store.name, tagline: '', currency: 'VND', holidays: [], dailyReportHour: 22, slaCheckMinutes: 15, skipEmptyReports: true } as StoreSettings)
+        : null;
       setMenu(nextMenu);
       setTables(nextTables);
       setAnnouncements(nextAnnouncements);
       setSettings(nextSettings);
-      writeCache(CACHE_KEYS.PUBLIC_MENU, {
+      if (nextSettings?.storeName) document.title = `${nextSettings.storeName} — OrderQR`;
+      writeCache(cacheKey, {
         menu: nextMenu,
         tables: nextTables,
         announcements: nextAnnouncements,
@@ -433,7 +449,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
             <BrandLogo className="h-8 w-8 rounded-lg shadow-xs" />
             <div className="min-w-0">
               <h1 className="truncate text-sm font-extrabold text-slate-900 leading-tight">
-                {settings?.storeName || 'OrderQR Bistro'}
+                {settings?.storeName || (loading ? 'Đang tải quán...' : 'OrderQR')}
               </h1>
               <p className="truncate text-[11px] text-slate-500 leading-tight">
                 {displayTableName}
