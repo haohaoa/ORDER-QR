@@ -605,10 +605,20 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                   {order.status === 'processing' && canAct && (
                     <button
                       onClick={() => handleAdvance(order, nextStep ? nextStep.name : 'Hoàn tất')}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600 transition cursor-pointer"
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white transition cursor-pointer ${
+                        order.currentStepId === 'kitchen'
+                          ? 'bg-orange-600 hover:bg-orange-700'
+                          : order.currentStepId === 'serve'
+                            ? 'bg-sky-600 hover:bg-sky-700'
+                            : 'bg-slate-900 hover:bg-amber-600'
+                      }`}
                     >
-                      {order.currentStepId === approvalStepId && nextStep
+                      {order.currentStepId === 'kitchen' && nextStep
+                        ? `Bếp xác nhận → ${nextStep.name}`
+                        : order.currentStepId === approvalStepId && nextStep
                         ? `Duyệt → ${nextStep.name}`
+                        : order.currentStepId === 'serve' && nextStep
+                        ? `Đã phục vụ → ${nextStep.name}`
                         : nextStep
                         ? `Chuyển: ${nextStep.name}`
                         : 'Hoàn tất đơn'}

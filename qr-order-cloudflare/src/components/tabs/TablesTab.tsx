@@ -64,6 +64,8 @@ export const TablesTab: React.FC<TablesTabProps> = ({
 
   const canManage = user.permissions.manageGeneral;
   const canApprove = canManage || canPerformStep(user.permissions, approvalStepId);
+  const canKitchenAct = canManage || canPerformStep(user.permissions, 'kitchen');
+  const canServeAct = canManage || canPerformStep(user.permissions, 'serve');
   const canSettle =
     canManage ||
     canPerformStep(user.permissions, 'payment') ||
@@ -952,11 +954,25 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                     const isUnapproved =
                       o.status === 'processing' &&
                       (o.currentStepId === approvalStepId || !activeStepIds.has(o.currentStepId));
+                    const isAtKitchen = o.status === 'processing' && !isUnapproved && o.currentStepId === 'kitchen';
+                    const isAtServe = o.status === 'processing' && !isUnapproved && o.currentStepId === 'serve';
+                    const isReadyToPay =
+                      o.paymentStatus !== 'paid' &&
+                      (o.status === 'completed' || o.currentStepId === 'payment' || o.currentStepId === 'completed');
+                    const curStepIdx = activeSteps.findIndex((s) => s.id === o.currentStepId);
+                    const nextStepObj = curStepIdx >= 0 && curStepIdx < activeSteps.length - 1 ? activeSteps[curStepIdx + 1] : null;
                     return (
                       <div
                         key={o.id}
-                        className={`rounded-2xl border p-3.5 space-y-2.5 ${isUnapproved ? 'border-amber-400 bg-amber-50/50' : 'border-slate-200 bg-white'
-                          }`}
+                        className={`rounded-2xl border p-3.5 space-y-2.5 ${
+                          isUnapproved
+                            ? 'border-amber-400 bg-amber-50/50'
+                            : isAtKitchen
+                              ? 'border-orange-300 bg-orange-50/40'
+                              : isAtServe
+                                ? 'border-sky-300 bg-sky-50/40'
+                                : 'border-slate-200 bg-white'
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
@@ -965,6 +981,18 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                               {isUnapproved ? (
                                 <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
                                   Chờ duyệt
+                                </span>
+                              ) : isAtKitchen ? (
+                                <span className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+                                  Bếp đang làm
+                                </span>
+                              ) : isAtServe ? (
+                                <span className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                                  Chờ phục vụ
+                                </span>
+                              ) : isReadyToPay ? (
+                                <span className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                  <CheckCircle2 className="h-2.5 w-2.5" /> Bếp đã xong • Chờ thu
                                 </span>
                               ) : (
                                 <span className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
@@ -1041,7 +1069,65 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                               onClick={() => handleApproveOrder(o)}
                               className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600 cursor-pointer"
                             >
-                              {leanMode ? 'Xác nhận & Hoàn tất món' : 'Duyệt & Chuyển Bếp'} <ArrowRight className="h-3.5 w-3.5" />
+                              {leanMode ? 'Bếp xác nhận → Thu ngân' : 'Duyệt & Chuyển Bếp'} <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                        {isAtKitchen && canKitchenAct && (
+                          <div className="flex justify-end pt-1">
+                            <button
+                              onClick={async () => {
+                                const res = await apiRequest<{ order?: Order }>('advanceOrderStep', {
+                                  orderId: o.id,
+                                  note: 'Bếp đã xác nhận & hoàn tất món',
+                                });
+                                if (!res.ok) {
+                                  toast(res.error || 'Không thể xác nhận hoàn tất món', 'error');
+                                  return;
+                                }
+                                if (res.order && onOrderUpdated) onOrderUpdated(res.order);
+                                toast(
+                                  nextStepObj
+                                    ? `Bếp đã xác nhận đơn ${o.orderCode} → ${nextStepObj.name}!`
+                                    : `Bếp đã hoàn tất đơn ${o.orderCode}!`,
+                                  'success'
+                                );
+                                void onRefresh();
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700 cursor-pointer shadow-xs"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              {nextStepObj ? `Bếp xác nhận → ${nextStepObj.name}` : 'Bếp hoàn tất → Thu ngân'}
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                        {isAtServe && canServeAct && (
+                          <div className="flex justify-end pt-1">
+                            <button
+                              onClick={async () => {
+                                const res = await apiRequest<{ order?: Order }>('advanceOrderStep', {
+                                  orderId: o.id,
+                                  note: 'Đã phục vụ khách',
+                                });
+                                if (!res.ok) {
+                                  toast(res.error || 'Không thể xác nhận đã phục vụ', 'error');
+                                  return;
+                                }
+                                if (res.order && onOrderUpdated) onOrderUpdated(res.order);
+                                toast(
+                                  nextStepObj
+                                    ? `Đã phục vụ đơn ${o.orderCode} → ${nextStepObj.name}!`
+                                    : `Hoàn tất phục vụ đơn ${o.orderCode}!`,
+                                  'success'
+                                );
+                                void onRefresh();
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-700 cursor-pointer shadow-xs"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              {nextStepObj ? `Đã phục vụ → ${nextStepObj.name}` : 'Hoàn tất phục vụ'}
+                              <ArrowRight className="h-3.5 w-3.5" />
                             </button>
                           </div>
                         )}
