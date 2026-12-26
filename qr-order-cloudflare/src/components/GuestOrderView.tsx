@@ -23,6 +23,7 @@ import { CACHE_KEYS, readCache, writeCache } from '../utils/cache';
 import { useDialog } from './AppDialogProvider';
 import { ImageCarousel } from './ImageCarousel';
 import { BrandLogo } from './BrandLogo';
+import { BrandLoader } from './BrandSplash';
 
 interface CartEntry {
   key: string;
@@ -378,6 +379,16 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
 
   const submitOrder = async () => {
     if (!cart.length || submitting) return;
+    const tableLabel = currentTable?.name || (selectedTableCode ? `Bàn ${selectedTableCode}` : 'Mang đi');
+    const ok = await confirm(
+      'Xác nhận đặt món?',
+      `Bạn chắc chắn muốn gửi đơn gồm ${cartCount} món (${formatVnd(cartTotal)}) cho "${tableLabel}"?`,
+      {
+        confirmText: 'Chắc chắn đặt món',
+        cancelText: 'Xem lại',
+      }
+    );
+    if (!ok) return;
     setSubmitting(true);
     const res = await apiRequest<{ order: Order }>('createGuestOrder', {
       tableId: currentTable?.id || '',
@@ -663,10 +674,12 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
           )}
         </div>
 
-        {/* Shimmer Skeleton Cards while loading (2-col compact on mobile) */}
+        {/* Branded Logo Loader + Shimmer Skeleton Cards while loading */}
         {loading ? (
-          <div className="mt-4 space-y-4">
-            <div className="shimmer-box h-5 w-32 rounded-lg" />
+          <div className="mt-6 space-y-5">
+            <div className="py-4">
+              <BrandLoader size="md" label="Đang tải thực đơn..." />
+            </div>
             <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3">
               {[1, 2, 3, 4, 5, 6].map((i) => (
                 <div

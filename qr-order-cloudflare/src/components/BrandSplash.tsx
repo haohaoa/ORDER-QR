@@ -1,21 +1,58 @@
 import React, { useEffect, useState } from 'react';
 import { BrandLogo } from './BrandLogo';
 
+interface BrandLoaderProps {
+  label?: string;
+  size?: 'sm' | 'md' | 'lg';
+}
+
+/**
+ * Hiệu ứng loading đồng nhất dùng trực tiếp <BrandLogo />.
+ * Sau này chỉ cần đổi logo trong BrandLogo.tsx là mọi màn hình loading & splash tự cập nhật theo.
+ */
+export const BrandLoader: React.FC<BrandLoaderProps> = ({ label, size = 'md' }) => {
+  const boxCls =
+    size === 'sm' ? 'h-12 w-12' : size === 'lg' ? 'h-20 w-20' : 'h-16 w-16';
+  const logoCls =
+    size === 'sm'
+      ? 'h-8 w-8 rounded-xl'
+      : size === 'lg'
+        ? 'h-14 w-14 rounded-2xl'
+        : 'h-11 w-11 rounded-2xl';
+
+  return (
+    <div className="flex flex-col items-center justify-center gap-2.5 select-none">
+      <div className={`relative flex items-center justify-center ${boxCls}`}>
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 rounded-[22px] border-2 border-amber-400/25 border-t-amber-500 brand-loader-ring"
+        />
+        <div className="relative z-10 shadow-md shadow-slate-900/15 rounded-2xl brand-loader-logo">
+          <BrandLogo className={logoCls} />
+        </div>
+      </div>
+      {label && (
+        <span className="text-xs font-semibold text-slate-500 tracking-tight">{label}</span>
+      )}
+    </div>
+  );
+};
+
 interface BrandSplashProps {
   storeName?: string;
 }
 
 /**
  * Splash mở app siêu nhẹ, mượt 60/120fps bằng pure CSS compositor (transform + opacity).
- * Không dùng blur nặng GPU, không chặn React/JS khi app đang khởi động.
+ * Đồng bộ hoàn toàn với <BrandLogo /> — đổi logo là hiệu ứng mở app tự đổi theo.
  */
 export const BrandSplash: React.FC<BrandSplashProps> = ({ storeName = 'OrderQR' }) => {
   const [mounted, setMounted] = useState(true);
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    const t1 = window.setTimeout(() => setLeaving(true), 950);
-    const t2 = window.setTimeout(() => setMounted(false), 1250);
+    const t1 = window.setTimeout(() => setLeaving(true), 900);
+    const t2 = window.setTimeout(() => setMounted(false), 1200);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
@@ -28,21 +65,21 @@ export const BrandSplash: React.FC<BrandSplashProps> = ({ storeName = 'OrderQR' 
 
   return (
     <div
-      className={`fixed inset-0 z-[300] flex flex-col items-center justify-center bg-slate-950 select-none pointer-events-none splash-root ${
+      className={`fixed inset-0 z-[300] flex flex-col items-center justify-center bg-white select-none pointer-events-none splash-root ${
         leaving ? 'splash-leave' : ''
       }`}
     >
-      <div className="relative flex items-center gap-3.5 px-6">
-        <div className="relative z-10 rounded-2xl shadow-xl shadow-black/40 splash-logo">
-          <BrandLogo className="h-14 w-14 sm:h-16 sm:w-16 rounded-2xl" />
+      <div className="relative flex flex-col items-center gap-3 px-6">
+        <div className="splash-logo">
+          <BrandLoader size="lg" />
         </div>
 
-        <div className="overflow-hidden py-1">
+        <div className="overflow-hidden py-0.5 text-center">
           <div className="splash-wordmark">
-            <div className="text-2xl sm:text-3xl font-black tracking-tight text-white leading-none">
+            <div className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 leading-none">
               {title === 'OrderQR Bistro' || title === 'OrderQR' ? (
                 <>
-                  Order<span className="text-amber-400">QR</span>
+                  Order<span className="text-amber-500">QR</span>
                 </>
               ) : (
                 title
@@ -55,8 +92,8 @@ export const BrandSplash: React.FC<BrandSplashProps> = ({ storeName = 'OrderQR' 
         </div>
       </div>
 
-      <div className="relative mt-5 h-[2px] w-24 overflow-hidden rounded-full bg-slate-800">
-        <div className="h-full w-full rounded-full bg-amber-400 splash-bar" />
+      <div className="relative mt-5 h-[2.5px] w-24 overflow-hidden rounded-full bg-slate-100">
+        <div className="h-full w-full rounded-full bg-amber-500 splash-bar" />
       </div>
     </div>
   );

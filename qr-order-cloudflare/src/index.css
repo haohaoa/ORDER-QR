@@ -276,6 +276,36 @@ textarea {
   will-change: transform;
 }
 
+@keyframes brandLoaderSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes brandLoaderPulse {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.94;
+  }
+  50% {
+    transform: scale(1.03);
+    opacity: 1;
+  }
+}
+
+.brand-loader-ring {
+  animation: brandLoaderSpin 1.1s linear infinite;
+  will-change: transform;
+}
+
+.brand-loader-logo {
+  animation: brandLoaderPulse 1.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 /* Tôn trọng người dùng bật giảm chuyển động */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
