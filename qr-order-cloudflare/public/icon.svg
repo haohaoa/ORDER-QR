@@ -1,12 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#0f172a"/>
-  <rect x="64" y="64" width="144" height="144" rx="28" fill="none" stroke="#fbbf24" stroke-width="28"/>
-  <rect x="108" y="108" width="56" height="56" rx="10" fill="#fbbf24"/>
-  <rect x="304" y="64" width="144" height="144" rx="28" fill="none" stroke="#fbbf24" stroke-width="28"/>
-  <rect x="348" y="108" width="56" height="56" rx="10" fill="#fbbf24"/>
-  <rect x="64" y="304" width="144" height="144" rx="28" fill="none" stroke="#fbbf24" stroke-width="28"/>
-  <rect x="108" y="348" width="56" height="56" rx="10" fill="#fbbf24"/>
-  <rect x="304" y="304" width="56" height="56" rx="12" fill="#fbbf24"/>
-  <rect x="392" y="304" width="56" height="56" rx="12" fill="#f8fafc"/>
-  <rect x="304" y="392" width="144" height="56" rx="12" fill="#fbbf24"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fcd34d"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- 4 góc khung quét QR (vàng hổ phách) -->
+  <g fill="none" stroke="url(#gold)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M104 176 V128 Q104 104 128 104 H176"/>
+    <path d="M336 104 H384 Q408 104 408 128 V176"/>
+    <path d="M104 336 V384 Q104 408 128 408 H176"/>
+    <path d="M336 408 H384 Q408 408 408 384 V336"/>
+  </g>
+  <!-- Nắp lồng bàn / gọi món tối giản (trắng tinh) -->
+  <circle cx="256" cy="186" r="18" fill="#ffffff"/>
+  <path d="M156 296 A100 100 0 0 1 356 296 Z" fill="#ffffff"/>
+  <rect x="136" y="314" width="240" height="28" rx="14" fill="url(#gold)"/>
 </svg>

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { AppTab, User } from '../types';
 import { formatTimeShort, getUserRoleLabel } from '../utils/format';
+import { BrandLogo } from './BrandLogo';
 
 interface NavItem {
   id: AppTab;
@@ -104,9 +105,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-900 text-slate-100">
         {/* Top fixed header */}
         <div className="shrink-0 flex items-center gap-3 px-5 py-4 border-b border-slate-800">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-slate-950 font-black">
-            QR
-          </div>
+          <BrandLogo className="h-9 w-9 rounded-xl shadow-sm" />
           <div className="min-w-0">
             <div className="truncate text-sm font-extrabold text-white">{storeName || 'OrderQR'}</div>
             <div className="truncate text-[11px] text-slate-400">Cloudflare • PWA • Web Push</div>
@@ -169,9 +168,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           )}
           <div className="flex items-center gap-2 min-w-0">
-            <div className="lg:hidden flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-amber-400 text-[10px] font-black">
-              QR
-            </div>
+            <BrandLogo className="lg:hidden h-7 w-7 rounded-lg" />
             <div className="min-w-0">
               <h1 className="truncate text-sm sm:text-base font-extrabold text-slate-900 leading-tight">
                 {visibleItems.find((i) => i.id === activeTab)?.label || 'Quản trị'}

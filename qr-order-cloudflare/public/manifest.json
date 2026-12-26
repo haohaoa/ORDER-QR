@@ -1,7 +1,7 @@
 {
-  "name": "OrderQR — Gọi món & Quản lý đơn",
+  "name": "OrderQR — Quản lý gọi món & Bếp",
   "short_name": "OrderQR",
-  "description": "Hệ thống gọi món QR & quản lý đơn hàng siêu nhanh",
+  "description": "Hệ thống gọi món bằng mã QR, quản lý bàn và thông báo đơn hàng tức thì.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -10,10 +10,28 @@
   "theme_color": "#0f172a",
   "icons": [
     {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

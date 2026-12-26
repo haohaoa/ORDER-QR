@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, Eye, EyeOff, User as UserIcon, UtensilsCrossed } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, User as UserIcon } from 'lucide-react';
 import { apiRequest, setSavedToken } from '../services/api';
 import type { User } from '../types';
 import { useDialog } from './AppDialogProvider';
+import { BrandLogo } from './BrandLogo';
 
 interface AuthViewProps {
   onSuccess: (user: User) => void;
@@ -40,9 +41,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, onBackToGuest }) 
       >
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-amber-400">
-              <UtensilsCrossed className="h-5 w-5" />
-            </div>
+            <BrandLogo className="h-10 w-10 rounded-xl shadow-sm" />
             <div>
               <h1 className="text-lg font-extrabold text-slate-900">OrderQR</h1>
               <p className="text-xs text-slate-500">Cổng vận hành Nhân viên &amp; Chủ quán</p>

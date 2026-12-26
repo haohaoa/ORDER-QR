@@ -55,6 +55,25 @@ export async function getCurrentPushSubscription(): Promise<PushSubscription | n
   }
 }
 
+const OPT_OUT_KEY = 'orderqr_push_opted_out';
+
+export function isPushOptedOut(): boolean {
+  try {
+    return localStorage.getItem(OPT_OUT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setPushOptedOut(val: boolean): void {
+  try {
+    if (val) localStorage.setItem(OPT_OUT_KEY, '1');
+    else localStorage.removeItem(OPT_OUT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export async function subscribeCurrentDevice(opts: {
   vapidPublicKey?: string;
   deviceLabel: string;
@@ -82,7 +101,7 @@ export async function subscribeCurrentDevice(opts: {
     publicKey = kr.publicKey;
   }
 
-  const permission = await Notification.requestPermission();
+  const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
   if (permission !== 'granted') {
     return {
       ok: false,
@@ -114,10 +133,12 @@ export async function subscribeCurrentDevice(opts: {
     return { ok: false, error: saveRes.error || 'Không lưu được đăng ký thông báo lên server.' };
   }
 
+  setPushOptedOut(false);
   return { ok: true, subscription: sub };
 }
 
 export async function unsubscribeCurrentDevice(): Promise<{ ok: boolean; error?: string }> {
+  setPushOptedOut(true);
   const sub = await getCurrentPushSubscription();
   if (!sub) return { ok: true };
   const endpoint = sub.endpoint;

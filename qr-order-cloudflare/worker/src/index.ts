@@ -267,9 +267,10 @@ async function getSessionUser(env: Env, token: string): Promise<HydratedUser | n
   const s = await env.DB.prepare('SELECT userId, expiresAt FROM Sessions WHERE token = ?')
     .bind(token)
     .first<{ userId: string; expiresAt: string }>();
-  if (!s || new Date(s.expiresAt).getTime() < Date.now()) return null;
+  if (!s) return null;
+  if (s.expiresAt && s.expiresAt !== 'never' && new Date(s.expiresAt).getTime() < Date.now()) return null;
   const u = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(s.userId).first<JsonObj>();
-  if (!u) return null;
+  if (!u || String(u.status || 'active') !== 'active') return null;
   return hydrateUser(env, u);
 }
 
@@ -986,8 +987,9 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       }
       if (u.status !== 'active') return { ok: false, error: u.status === 'locked' ? 'Tài khoản đã bị khóa.' : 'Tài khoản đang chờ duyệt.' };
       const sessTok = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
+      // Giữ phiên đăng nhập vĩnh viễn cho đến khi nhân viên tự đăng xuất, chủ khóa/hủy quyền hoặc xóa tài khoản
       await env.DB.prepare('INSERT INTO Sessions (token, userId, email, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?)')
-        .bind(sessTok, String(u.id), String(u.email), new Date(Date.now() + 7 * 86400000).toISOString(), nowIso())
+        .bind(sessTok, String(u.id), String(u.email), 'never', nowIso())
         .run();
       const user = await hydrateUser(env, u);
       await logAudit(env, user, 'USER_LOGIN', 'user', user.id, 'Đăng nhập hệ thống');
@@ -1378,6 +1380,11 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         env.DB.prepare('DELETE FROM UserStepPermissions WHERE userId = ?').bind(id),
       ];
       for (const st of perms.steps || []) stmts.push(env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, st));
+      // Nếu chủ khóa / chuyển chờ duyệt / thu hồi toàn bộ quyền -> hủy phiên đăng nhập ngay lập tức
+      const hasAnyPerm = Boolean(perms.manageGeneral || perms.adminAccounts || (perms.steps && perms.steps.length > 0));
+      if ((payload.status && String(payload.status) !== 'active') || !hasAnyPerm) {
+        stmts.push(env.DB.prepare('DELETE FROM Sessions WHERE userId = ?').bind(id));
+      }
       await env.DB.batch(stmts);
       return { ok: true, users: await getAllUsersHydrated(env) };
     }

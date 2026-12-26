@@ -5,6 +5,7 @@ import { playOrderChime, unlockOrderBell } from './utils/sound';
 import { AppDialogProvider, useDialog } from './components/AppDialogProvider';
 import { AppShell } from './components/AppShell';
 import { AuthView } from './components/AuthView';
+import { BrandLogo } from './components/BrandLogo';
 import { GuestOrderView } from './components/GuestOrderView';
 import { TabSkeleton } from './components/TabSkeleton';
 import { AccountsTab } from './components/tabs/AccountsTab';
@@ -34,6 +35,12 @@ import type {
 } from './types';
 import { getActiveWorkflowSteps, hasAnyWritePermission } from './utils/format';
 import { CACHE_KEYS, readCache, removeCache, writeCache } from './utils/cache';
+import {
+  detectDeviceLabel,
+  isPushOptedOut,
+  isPushSupported,
+  subscribeCurrentDevice,
+} from './utils/push';
 
 interface StaffWorkspaceCache {
   user?: User | null;
@@ -280,14 +287,63 @@ const MainApp: React.FC = () => {
         } else {
           void enterWorkspaceForUser(res.user);
         }
-      } else {
+      } else if (res.code === 'UNAUTHORIZED' || res.code === 'FORBIDDEN') {
+        // Chỉ đăng xuất khi server xác nhận phiên bị hủy / tài khoản bị khóa hoặc xóa
         setSavedToken('');
         removeCache(CACHE_KEYS.STAFF_WORKSPACE);
+        setUser(null);
+        setView('login');
+      } else if (initialStaffCache?.user) {
+        // Lỗi mạng tạm thời -> vẫn giữ phiên đăng nhập cho nhân viên làm việc
+        setView('staff');
+      } else {
         setView('login');
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Mặc định luôn tự động bật thông báo đẩy (Web Push) cho nhân viên / chủ quán
+  const autoPushTriedRef = useRef<string>('');
+  useEffect(() => {
+    if (view !== 'staff' || !user) return;
+    if (!isPushSupported() || isPushOptedOut()) return;
+    if (autoPushTriedRef.current === user.id) return;
+
+    const runAutoSubscribe = async () => {
+      if (autoPushTriedRef.current === user.id) return;
+      autoPushTriedRef.current = user.id;
+      const res = await subscribeCurrentDevice({
+        vapidPublicKey: vapidPublicKey || undefined,
+        deviceLabel: detectDeviceLabel(user.fullName),
+        notifyNewOrder: true,
+        notifyStep: true,
+        notifyIssue: true,
+        notifyReport: true,
+      });
+      if (res.ok) {
+        toast('Đã tự động bật thông báo đẩy trên thiết bị này!', 'success');
+      }
+    };
+
+    // Nếu đã cấp quyền rồi -> đăng ký ngầm ngay lập tức (0 chạm)
+    if (Notification.permission === 'granted') {
+      void runAutoSubscribe();
+      return;
+    }
+
+    // Nếu lần đầu chưa cấp quyền -> tự xin quyền ở lần chạm đầu tiên (bắt buộc bởi Chrome/iOS Safari)
+    if (Notification.permission === 'default') {
+      const onFirstTouch = () => {
+        window.removeEventListener('pointerdown', onFirstTouch);
+        void runAutoSubscribe();
+      };
+      window.addEventListener('pointerdown', onFirstTouch, { once: true });
+      return () => {
+        window.removeEventListener('pointerdown', onFirstTouch);
+      };
+    }
+  }, [view, user, vapidPublicKey, toast]);
 
   // Smart Polling 5 giây dùng CacheService (0 lượt đọc Sheet nếu chưa có thay đổi)
   useEffect(() => {
@@ -412,9 +468,7 @@ const MainApp: React.FC = () => {
   if (view === 'booting') {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 p-6 text-center">
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 text-amber-400 font-black text-lg shadow-lg mb-4 animate-pulse">
-          QR
-        </div>
+        <BrandLogo className="h-14 w-14 rounded-2xl shadow-lg mb-4 animate-pulse" />
         <div className="text-sm font-extrabold text-slate-900">Đang vào bàn làm việc...</div>
         <div className="text-xs text-slate-500 mt-1">Đang xác thực tài khoản nhân viên</div>
         <div className="mt-4 h-1.5 w-40 overflow-hidden rounded-full bg-slate-200">
