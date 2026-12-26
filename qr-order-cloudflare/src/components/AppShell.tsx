@@ -11,16 +11,19 @@ import {
   History,
   LayoutDashboard,
   LogOut,
+  Moon,
   MoreHorizontal,
   QrCode,
   RefreshCw,
   Shield,
   Store,
+  Sun,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
 import type { AppTab, User } from '../types';
 import { formatTimeShort, getUserRoleLabel } from '../utils/format';
+import { useTheme } from '../utils/theme';
 import { BrandLogo } from './BrandLogo';
 
 interface NavItem {
@@ -78,6 +81,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
+  const { theme, toggleTheme } = useTheme();
 
   const isManagerOrAdmin = Boolean(user.permissions.manageGeneral || user.permissions.adminAccounts || user.isSuperAdmin);
   const storeFeatures = Array.isArray(user.storeFeatures) ? user.storeFeatures : null;
@@ -204,6 +208,21 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}
+              title={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+              className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white p-1.5 sm:px-2.5 sm:py-1.5 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-3.5 w-3.5 text-amber-400" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-slate-600" />
+              )}
+              <span className="hidden sm:inline ml-1 text-xs font-semibold">
+                {theme === 'dark' ? 'Sáng' : 'Tối'}
+              </span>
+            </button>
             <button
               onClick={onToggleBell}
               title={bellEnabled ? 'Đang bật chuông báo đơn mới (Smart Polling 5s)' : 'Bấm để bật chuông báo đơn mới'}

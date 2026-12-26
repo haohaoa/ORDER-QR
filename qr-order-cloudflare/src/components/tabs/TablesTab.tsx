@@ -1067,9 +1067,9 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                           <div className="flex justify-end pt-1">
                             <button
                               onClick={() => handleApproveOrder(o)}
-                              className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-rose-700 cursor-pointer shadow-xs"
                             >
-                              {leanMode ? 'Bếp xác nhận → Thu ngân' : 'Duyệt & Chuyển Bếp'} <ArrowRight className="h-3.5 w-3.5" />
+                              Xác nhận
                             </button>
                           </div>
                         )}

@@ -7,11 +7,13 @@ import {
   LogIn,
   Megaphone,
   Minus,
+  Moon,
   Plus,
   RefreshCw,
   Search,
   ShoppingCart,
   Sparkles,
+  Sun,
   Trash2,
   UtensilsCrossed,
   X,
@@ -19,6 +21,7 @@ import {
 import { apiRequest, getGuestStoreSlugFromUrl } from '../services/api';
 import type { Announcement, MenuItem, Order, StoreSettings, TableItem, Workflow } from '../types';
 import { formatTimeShort, formatVnd, normalizeDriveImageUrl } from '../utils/format';
+import { useTheme } from '../utils/theme';
 import { CACHE_KEYS, readCache, writeCache } from '../utils/cache';
 import { useDialog } from './AppDialogProvider';
 import { ImageCarousel } from './ImageCarousel';
@@ -41,6 +44,7 @@ interface GuestOrderViewProps {
 
 export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode, onOpenStaffLogin }) => {
   const { confirm, toast } = useDialog();
+  const { theme, toggleTheme } = useTheme();
 
   // Tách biệt bộ nhớ tạm theo TỪNG QUÁN (slug) để quét Quán B không bao giờ hiện tên/menu của Quán A!
   const storeSlug = getGuestStoreSlugFromUrl() || 'default';
@@ -559,6 +563,19 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
               <Clock className="h-3.5 w-3.5 text-amber-600" />
               {tableOrders.length > 0 && (
                 <span className="font-bold text-amber-700 text-[11px]">{tableOrders.length}</span>
+              )}
+            </button>
+
+            <button
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}
+              title={theme === 'dark' ? 'Chuyển giao diện Sáng' : 'Chuyển giao diện Tối'}
+              className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-3.5 w-3.5 text-amber-400" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-slate-600" />
               )}
             </button>
 

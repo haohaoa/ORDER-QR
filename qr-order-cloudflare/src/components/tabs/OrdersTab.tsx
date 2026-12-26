@@ -608,31 +608,33 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                       }`}
                     >
                       <SlidersHorizontal className="h-3.5 w-3.5" />
-                      Chỉnh sửa &amp; In
+                      Chỉnh sửa
                       <ChevronDown className={`h-3.5 w-3.5 transition-transform ${actionsOpen ? 'rotate-180' : ''}`} />
                     </button>
 
                     {order.status === 'processing' && canAct ? (
                       <button
                         onClick={() => handleAdvance(order, nextStep ? nextStep.name : 'Hoàn tất')}
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-extrabold text-white shadow-xs transition cursor-pointer ${
-                          isAtKitchen
-                            ? 'bg-orange-600 hover:bg-orange-700'
-                            : isAtServe
-                              ? 'bg-sky-600 hover:bg-sky-700'
-                              : 'bg-slate-900 hover:bg-amber-600'
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-extrabold text-white shadow-xs transition cursor-pointer ${
+                          isUnapproved
+                            ? 'bg-rose-600 hover:bg-rose-700'
+                            : isAtKitchen
+                              ? 'bg-orange-600 hover:bg-orange-700'
+                              : isAtServe
+                                ? 'bg-sky-600 hover:bg-sky-700'
+                                : 'bg-slate-900 hover:bg-amber-600'
                         }`}
                       >
-                        {isAtKitchen && nextStep
-                          ? `Bếp xác nhận → ${nextStep.name}`
-                          : isUnapproved && nextStep
-                            ? `Duyệt → ${nextStep.name}`
+                        {isUnapproved
+                          ? 'Xác nhận'
+                          : isAtKitchen && nextStep
+                            ? `Bếp xác nhận → ${nextStep.name}`
                             : isAtServe && nextStep
                               ? `Đã phục vụ → ${nextStep.name}`
                               : nextStep
                                 ? `Chuyển: ${nextStep.name}`
                                 : 'Hoàn tất đơn'}
-                        <ArrowRight className="h-4 w-4" />
+                        {!isUnapproved && <ArrowRight className="h-4 w-4" />}
                       </button>
                     ) : isReadyToPay && canPay ? (
                       <button
