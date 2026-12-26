@@ -331,15 +331,33 @@ const MainApp: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Chuyển thẳng tới đúng tab/nội dung khi người dùng bấm vào thông báo đẩy
+  // Chuyển thẳng tới đúng tab/nội dung khi bấm thông báo & đồng bộ đơn TỨC THÌ khi nhận Push (0s trễ!)
+  const lastAlertAtRef = useRef<number>(0);
   useEffect(() => {
     if (view !== 'staff' || !user || !('serviceWorker' in navigator)) return;
-    const onSwMessage = (event: MessageEvent) => {
+    const onSwMessage = async (event: MessageEvent) => {
       if (event.data?.type === 'OPEN_NOTIFICATION' && event.data?.url) {
         const nextTab = getTabFromUrl(String(event.data.url));
         if (nextTab) {
           setActiveTab(nextTab);
           void loadTab(nextTab, false);
+        }
+        return;
+      }
+      if (event.data?.type === 'ORDER_PUSH_SYNC') {
+        if (!canReceiveOrderAlertsRef.current) return;
+        const fresh = await apiRequest('loadTabData', { tab: 'orders' });
+        if (fresh.ok) {
+          if (fresh.orders) setOrders(fresh.orders);
+          if (fresh.tables) setTables(fresh.tables);
+          setLastSyncedAt(fresh.syncedAt || new Date().toISOString());
+        }
+        const nowMs = Date.now();
+        if (nowMs - lastAlertAtRef.current > 2000) {
+          lastAlertAtRef.current = nowMs;
+          const label = [event.data.title, event.data.body].filter(Boolean).join(' — ');
+          if (label) toast(label, 'success');
+          if (bellEnabledRef.current) playOrderChime(true);
         }
       }
     };
@@ -347,7 +365,7 @@ const MainApp: React.FC = () => {
     return () => {
       navigator.serviceWorker.removeEventListener('message', onSwMessage);
     };
-  }, [view, user, loadTab]);
+  }, [view, user, loadTab, toast]);
 
   // Mặc định luôn tự động bật thông báo đẩy (Web Push) cho nhân viên / chủ quán
   const autoPushTriedRef = useRef<string>('');
@@ -423,20 +441,30 @@ const MainApp: React.FC = () => {
           if (fresh.tables) setTables(fresh.tables);
           setLastSyncedAt(fresh.syncedAt || new Date().toISOString());
         }
-        if (res.message) {
-          toast(`🔔 ${res.message}`, res.eventType === 'issue' ? 'warning' : 'success');
-        }
-        if (bellEnabledRef.current) {
-          playOrderChime(res.eventType === 'issue' || res.eventType === 'new_order');
+        const nowMs = Date.now();
+        if (nowMs - lastAlertAtRef.current > 2000) {
+          lastAlertAtRef.current = nowMs;
+          if (res.message) {
+            toast(`🔔 ${res.message}`, res.eventType === 'issue' ? 'warning' : 'success');
+          }
+          if (bellEnabledRef.current) {
+            playOrderChime(res.eventType === 'issue' || res.eventType === 'new_order');
+          }
         }
       }
     };
 
+    // Polling dự phòng 45 giây (giảm ~9 lần lượt gọi Worker nhờ Web Push đồng bộ tức thì!)
     void poll();
-    const timer = window.setInterval(() => void poll(), 5000);
+    const timer = window.setInterval(() => void poll(), 45000);
+    const onVisible = () => {
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [view, user, toast]);
 
