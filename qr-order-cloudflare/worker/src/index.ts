@@ -1136,13 +1136,14 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           const other = await env.DB.prepare("SELECT id FROM Orders WHERE tableId = ? AND id != ? AND status = 'processing' LIMIT 1").bind(String(ord.tableId), orderId).first();
           if (!other) await env.DB.prepare("UPDATE Tables SET status = 'available', activeOrderId = '', updatedAt = ? WHERE id = ?").bind(now, String(ord.tableId)).run();
         }
-        await bumpOrdersVersion(env, 'update', `Khách đã hủy đơn ${String(ord.orderCode)}`);
+        const ordStoreId = String(ord.storeId || DEFAULT_STORE_ID);
+        await bumpOrdersVersion(env, 'update', `Khách đã hủy đơn ${String(ord.orderCode)}`, ordStoreId);
         ctx.waitUntil(
           broadcastWebPush(env, 'issue', {
             title: `🚫 Khách hủy đơn ${String(ord.orderCode)}`,
             body: `${String(ord.tableName || 'Mang đi')} • Hủy món cuối: ${String(removed.name)}`,
             tag: `order-${orderId}`,
-          }).catch(() => null)
+          }, undefined, ordStoreId).catch(() => null)
         );
         return { ok: true, cancelled: true, orderId };
       }
@@ -1727,15 +1728,15 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         url: `${env.PUBLIC_APP_URL ? env.PUBLIC_APP_URL.replace(/\/$/, '') : ''}/?tab=orders`,
       };
       if (endpoint) {
-        const sub = await env.DB.prepare('SELECT * FROM PushSubscriptions WHERE endpoint = ?').bind(endpoint).first<PushSubRow>();
-        if (!sub) return { ok: false, error: 'Không tìm thấy thiết bị này. Vui lòng bật lại thông báo.' };
+        const sub = await env.DB.prepare('SELECT * FROM PushSubscriptions WHERE endpoint = ? AND storeId = ?').bind(endpoint, sid).first<PushSubRow>();
+        if (!sub) return { ok: false, error: 'Không tìm thấy thiết bị này trong quán. Vui lòng bật lại thông báo.' };
         const res = await sendSingleWebPush(env, sub, targetMsg);
         return res.ok
           ? { ok: true, sentCount: 1 }
           : { ok: false, error: res.error || 'Gửi thử thất bại (thiết bị đã hủy quyền hoặc hết hạn).' };
       }
-      const { results: allSubs } = await env.DB.prepare('SELECT * FROM PushSubscriptions').all<PushSubRow>();
-      if (!allSubs.length) return { ok: false, error: 'Chưa có thiết bị nào đang bật thông báo.' };
+      const { results: allSubs } = await env.DB.prepare('SELECT * FROM PushSubscriptions WHERE storeId = ?').bind(sid).all<PushSubRow>();
+      if (!allSubs.length) return { ok: false, error: 'Quán này chưa có thiết bị nào đang bật thông báo.' };
       const results = await Promise.all(allSubs.map((s) => sendSingleWebPush(env, s, targetMsg)));
       const sentCount = results.filter((r) => r.ok).length;
       if (sentCount > 0) return { ok: true, sentCount };
