@@ -199,6 +199,7 @@ export type AppTab =
   | 'audit'
   | 'accounts'
   | 'notifications'
+  | 'quota'
   | 'backup';
 
 export const ROLE_PRESETS: Record<Exclude<RolePreset, 'custom'>, { label: string; desc: string; permissions: UserPermissions }> = {

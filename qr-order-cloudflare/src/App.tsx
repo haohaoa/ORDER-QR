@@ -17,6 +17,7 @@ import { MenuTab } from './components/tabs/MenuTab';
 import { OrdersTab } from './components/tabs/OrdersTab';
 import { TablesTab } from './components/tabs/TablesTab';
 import { PushNotificationsTab } from './components/tabs/PushNotificationsTab';
+import { QuotaTab } from './components/tabs/QuotaTab';
 import { WorkflowsTab } from './components/tabs/WorkflowsTab';
 import { apiRequest, getSavedToken, setSavedToken } from './services/api';
 import type {
@@ -91,6 +92,7 @@ function getTabFromUrl(urlStr?: string): AppTab | null {
       'audit',
       'accounts',
       'notifications',
+      'quota',
       'backup',
     ];
     return allowed.includes(raw as AppTab) ? (raw as AppTab) : null;
@@ -658,6 +660,7 @@ const MainApp: React.FC = () => {
               onRefresh={() => loadTab('notifications')}
             />
           )}
+          {activeTab === 'quota' && user.permissions.manageGeneral && <QuotaTab />}
           {activeTab === 'backup' && user.permissions.manageGeneral && (
             <BackupTab orders={orders} settings={settings} onRefresh={() => loadTab('backup')} />
           )}

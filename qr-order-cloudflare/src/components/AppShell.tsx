@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Activity,
   Bell,
   BellOff,
   ClipboardList,
@@ -40,6 +41,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'audit', label: 'Nhật ký hệ thống', icon: History, requireAdminOrManager: true },
   { id: 'accounts', label: 'Tài khoản & Quyền', icon: Shield, requireAccountAdmin: true },
   { id: 'notifications', label: 'Thông báo điện thoại', icon: Bell },
+  { id: 'quota', label: 'Hạn mức', icon: Activity, requireGeneral: true },
   { id: 'backup', label: 'Sao lưu Excel', icon: DatabaseBackup, requireGeneral: true },
 ];
 
@@ -92,6 +94,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     audit: 'Nhật ký',
     accounts: 'Tài khoản',
     notifications: 'Thông báo',
+    quota: 'Hạn mức',
     backup: 'Sao lưu',
   };
 
