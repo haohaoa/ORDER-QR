@@ -31,7 +31,7 @@ export const DocumentsTab: React.FC<DocumentsTabProps> = ({ user, documents, onR
       });
       if (res.ok) {
         setForm({ ...form, url: res.url, fileName: res.fileName, driveFileId: res.fileId });
-        toast('Đã tải tài liệu lên Google Drive!', 'success');
+        toast('Đã tải tài liệu lên hệ thống!', 'success');
       }
     } finally {
       setUploading(false);
@@ -151,11 +151,11 @@ export const DocumentsTab: React.FC<DocumentsTabProps> = ({ user, documents, onR
               <input
                 value={form.url || ''}
                 onChange={(e) => setForm({ ...form, url: e.target.value })}
-                placeholder="Link tài liệu / Google Drive"
+                placeholder="Link tài liệu..."
                 className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
-              <label className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 cursor-pointer">
-                <Upload className="h-3.5 w-3.5" /> {uploading ? '...' : 'Drive'}
+              <label className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 transition cursor-pointer">
+                <Upload className="h-3.5 w-3.5" /> {uploading ? '...' : 'Tải lên'}
                 <input type="file" onChange={handleUpload} className="hidden" />
               </label>
             </div>

@@ -713,13 +713,13 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
         )}
       </main>
 
-      {/* Slim Sticky Bottom Cart Bar — chừa thanh Home iPhone */}
-      <div className="fixed bottom-[max(8px,env(safe-area-inset-bottom))] left-2.5 right-2.5 z-30 mx-auto max-w-lg">
+      {/* Slim Sticky Bottom Cart Bar — nổi gọn hiện đại, chừa thanh Home iPhone */}
+      <div className="fixed bottom-[max(10px,env(safe-area-inset-bottom))] left-3 right-3 z-30 mx-auto max-w-lg">
         <button
           onClick={() => setCartOpen(true)}
-          className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 shadow-lg transition cursor-pointer ${cartCount > 0
+          className={`flex w-full items-center justify-between rounded-2xl px-4 py-3 shadow-[0_8px_28px_rgba(15,23,42,0.14)] transition-colors duration-200 cursor-pointer ${cartCount > 0
             ? 'bg-slate-900 text-white hover:bg-slate-800'
-            : 'bg-white/95 backdrop-blur-md text-slate-800 border border-slate-200 hover:bg-slate-50'
+            : 'bg-white text-slate-800 border border-slate-200/90 hover:bg-slate-50'
             }`}
         >
           <div className="flex items-center gap-2.5">

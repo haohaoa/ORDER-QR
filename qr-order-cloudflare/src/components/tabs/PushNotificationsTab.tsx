@@ -121,7 +121,7 @@ export const PushNotificationsTab: React.FC<PushNotificationsTabProps> = ({
             <div>
               <h2 className="text-base font-extrabold text-slate-900">Thông báo đẩy điện thoại</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Nhận chuông &amp; thông báo ngay cả khi tắt màn hình — chạy thẳng qua trình duyệt/PWA, không cần Telegram.
+                Nhận chuông &amp; thông báo ngay cả khi tắt màn hình — đẩy trực tiếp qua PWA trên iPhone, Android và máy tính.
               </p>
             </div>
           </div>

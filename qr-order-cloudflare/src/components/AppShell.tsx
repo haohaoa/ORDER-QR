@@ -109,7 +109,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <BrandLogo className="h-9 w-9 rounded-xl shadow-sm" />
           <div className="min-w-0">
             <div className="truncate text-sm font-extrabold text-white">{storeName || 'OrderQR'}</div>
-            <div className="truncate text-[11px] text-slate-400">Cloudflare • PWA • Web Push</div>
+            <div className="truncate text-[11px] text-slate-400">Quản lý Order &amp; Bếp</div>
           </div>
         </div>
 
@@ -227,7 +227,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </main>
 
         {/* Mobile Bottom Navigation */}
-        <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 backdrop-blur-md px-1 pt-1 pb-[max(6px,env(safe-area-inset-bottom))] no-print">
+        <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-slate-200/80 bg-white/95 backdrop-blur-md px-1.5 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(15,23,42,0.05)] no-print">
           {mobileItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -235,10 +235,13 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 key={item.id}
                 onClick={() => onSelectTab(item.id)}
-                className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition-all duration-200 cursor-pointer ${
-                  active ? 'text-amber-600 bg-amber-50' : 'text-slate-500'
+                className={`relative flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition-colors duration-200 cursor-pointer ${
+                  active ? 'text-amber-600 bg-amber-50/90' : 'text-slate-500 hover:text-slate-700'
                 }`}
               >
+                {active && (
+                  <span className="absolute -top-1.5 h-0.5 w-6 rounded-full bg-amber-500" />
+                )}
                 <Icon className="h-4 w-4" />
                 <span className="truncate">{SHORT_LABELS[item.id] || item.label}</span>
               </button>
