@@ -27,4 +27,4 @@ PUBLIC_APP_URL = "https://orderqr-web.pages.dev"
 # Cặp khóa VAPID cho thông báo đẩy Web Push (thay thế hoàn toàn Telegram)
 VAPID_PUBLIC_KEY = "BL8B9M3AMxNQ9nZ4f2drRiF8z3Yvdp7fiA1Ku4k5FYAcba4nQRI44hJdbnFVKGooODUk8zn0H16enUE19gKG2fc"
 VAPID_PRIVATE_KEY = "-GkaJDdOKp7xLHV1ydnZwbiT_EXSM7QacKVyrpoOHv8"
-VAPID_SUBJECT = "mailto:admin@orderqr.local"
+VAPID_SUBJECT = "https://orderqr-web.pages.dev"

@@ -92,6 +92,16 @@ export async function subscribeCurrentDevice(opts: {
     return { ok: false, error: 'Trình duyệt này không hỗ trợ thông báo đẩy Web Push.' };
   }
 
+  // BẮT BUỘC gọi Notification.requestPermission() ĐẦU TIÊN (trước mọi await fetch)
+  // để không làm mất "user gesture" trên iOS Safari / Chrome!
+  const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+  if (permission !== 'granted') {
+    return {
+      ok: false,
+      error: 'Bạn đã từ chối quyền thông báo. Vui lòng vào Cài đặt điện thoại → OrderQR → Thông báo để cho phép lại.',
+    };
+  }
+
   let publicKey = opts.vapidPublicKey || '';
   if (!publicKey) {
     const kr = await apiRequest<{ publicKey?: string }>('getVapidPublicKey');
@@ -99,14 +109,6 @@ export async function subscribeCurrentDevice(opts: {
       return { ok: false, error: kr.error || 'Server chưa cấu hình khóa thông báo VAPID.' };
     }
     publicKey = kr.publicKey;
-  }
-
-  const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-  if (permission !== 'granted') {
-    return {
-      ok: false,
-      error: 'Bạn đã từ chối quyền thông báo. Vui lòng vào Cài đặt trình duyệt / điện thoại để cho phép lại.',
-    };
   }
 
   const reg = await navigator.serviceWorker.register('/sw.js');

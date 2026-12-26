@@ -527,7 +527,7 @@ async function createVapidJwt(env: Env, endpoint: string): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
   const header = b64uEncode(new TextEncoder().encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
   const payload = b64uEncode(
-    new TextEncoder().encode(JSON.stringify({ aud: origin, exp, sub: env.VAPID_SUBJECT || 'mailto:admin@orderqr.local' }))
+    new TextEncoder().encode(JSON.stringify({ aud: origin, exp, sub: env.VAPID_SUBJECT || 'https://orderqr-web.pages.dev' }))
   );
   const unsigned = `${header}.${payload}`;
   const sigBuf = await crypto.subtle.sign(
@@ -580,8 +580,14 @@ interface PushSubRow {
   updatedAt: string;
 }
 
-async function sendSingleWebPush(env: Env, sub: PushSubRow, payloadObj: { title: string; body: string; tag?: string; url?: string }): Promise<boolean> {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return false;
+async function sendSingleWebPush(
+  env: Env,
+  sub: PushSubRow,
+  payloadObj: { title: string; body: string; tag?: string; url?: string }
+): Promise<{ ok: boolean; status?: number; error?: string }> {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
+    return { ok: false, error: 'Server thiếu VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY.' };
+  }
   try {
     const jwt = await createVapidJwt(env, sub.endpoint);
     const body = await encryptWebPushPayload(sub.p256dh, sub.auth, payloadObj);
@@ -598,11 +604,15 @@ async function sendSingleWebPush(env: Env, sub: PushSubRow, payloadObj: { title:
     });
     if (resp.status === 404 || resp.status === 410) {
       await env.DB.prepare('DELETE FROM PushSubscriptions WHERE endpoint = ?').bind(sub.endpoint).run().catch(() => null);
-      return false;
+      return { ok: false, status: resp.status, error: `Thiết bị đã hết hạn hoặc gỡ quyền (${resp.status}).` };
     }
-    return resp.ok;
-  } catch {
-    return false;
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      return { ok: false, status: resp.status, error: `Push server trả ${resp.status}: ${errText.slice(0, 140) || resp.statusText}` };
+    }
+    return { ok: true, status: resp.status };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -638,7 +648,7 @@ async function broadcastWebPush(
 
   if (!targets.length) return 0;
   const settled = await Promise.all(targets.map((s) => sendSingleWebPush(env, s, payloadObj)));
-  return settled.filter(Boolean).length;
+  return settled.filter((r) => r.ok).length;
 }
 
 async function sendOrderPushNotification(env: Env, order: JsonObj, kind: 'new_order' | 'step'): Promise<void> {
@@ -1486,13 +1496,18 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       if (endpoint) {
         const sub = await env.DB.prepare('SELECT * FROM PushSubscriptions WHERE endpoint = ?').bind(endpoint).first<PushSubRow>();
         if (!sub) return { ok: false, error: 'Không tìm thấy thiết bị này. Vui lòng bật lại thông báo.' };
-        const sent = await sendSingleWebPush(env, sub, targetMsg);
-        return sent ? { ok: true, sentCount: 1 } : { ok: false, error: 'Gửi thử thất bại (thiết bị đã hủy quyền hoặc hết hạn).' };
+        const res = await sendSingleWebPush(env, sub, targetMsg);
+        return res.ok
+          ? { ok: true, sentCount: 1 }
+          : { ok: false, error: res.error || 'Gửi thử thất bại (thiết bị đã hủy quyền hoặc hết hạn).' };
       }
-      const sentCount = await broadcastWebPush(env, 'issue', targetMsg);
-      return sentCount > 0
-        ? { ok: true, sentCount }
-        : { ok: false, error: 'Chưa có thiết bị nào đang bật thông báo.' };
+      const { results: allSubs } = await env.DB.prepare('SELECT * FROM PushSubscriptions').all<PushSubRow>();
+      if (!allSubs.length) return { ok: false, error: 'Chưa có thiết bị nào đang bật thông báo.' };
+      const results = await Promise.all(allSubs.map((s) => sendSingleWebPush(env, s, targetMsg)));
+      const sentCount = results.filter((r) => r.ok).length;
+      if (sentCount > 0) return { ok: true, sentCount };
+      const firstErr = results.find((r) => !r.ok)?.error;
+      return { ok: false, error: firstErr || 'Không gửi được thông báo tới thiết bị nào.' };
     }
 
     default:

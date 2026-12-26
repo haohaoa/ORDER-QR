@@ -332,15 +332,15 @@ const MainApp: React.FC = () => {
       return;
     }
 
-    // Nếu lần đầu chưa cấp quyền -> tự xin quyền ở lần chạm đầu tiên (bắt buộc bởi Chrome/iOS Safari)
+    // Nếu lần đầu chưa cấp quyền -> tự xin quyền ở lần chạm (click) đầu tiên (bắt buộc bởi Chrome/iOS Safari)
     if (Notification.permission === 'default') {
       const onFirstTouch = () => {
-        window.removeEventListener('pointerdown', onFirstTouch);
+        window.removeEventListener('click', onFirstTouch);
         void runAutoSubscribe();
       };
-      window.addEventListener('pointerdown', onFirstTouch, { once: true });
+      window.addEventListener('click', onFirstTouch, { once: true });
       return () => {
-        window.removeEventListener('pointerdown', onFirstTouch);
+        window.removeEventListener('click', onFirstTouch);
       };
     }
   }, [view, user, vapidPublicKey, toast]);
