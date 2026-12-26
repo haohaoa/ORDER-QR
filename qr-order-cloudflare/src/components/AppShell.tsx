@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Bell,
   BellOff,
@@ -121,14 +122,19 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 key={item.id}
                 onClick={() => onSelectTab(item.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition cursor-pointer ${
-                  active
-                    ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                className={`relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                  active ? 'text-slate-950 font-bold' : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="sidebarActivePill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    className="absolute inset-0 rounded-xl bg-amber-400 shadow-sm"
+                  />
+                )}
+                <Icon className="relative z-10 h-4 w-4 shrink-0" />
+                <span className="relative z-10 truncate">{item.label}</span>
               </button>
             );
           })}
@@ -163,8 +169,8 @@ export const AppShell: React.FC<AppShellProps> = ({
         {/* Top bar (Desktop + Mobile) — chừa vùng tai thỏ/Dynamic Island iPhone */}
         <header className="relative shrink-0 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-4 lg:px-6 pt-[calc(8px+env(safe-area-inset-top))] pb-2 lg:py-3">
           {syncing && (
-            <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-0.5 overflow-hidden bg-amber-100">
-              <div className="h-full w-1/2 animate-pulse bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500" />
+            <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-[2px] overflow-hidden bg-amber-100/80">
+              <div className="sync-progress-bar h-full w-2/5 rounded-full bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500" />
             </div>
           )}
           <div className="flex items-center gap-2 min-w-0">
@@ -234,12 +240,19 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 key={item.id}
                 onClick={() => onSelectTab(item.id)}
-                className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition cursor-pointer ${
-                  active ? 'text-amber-600 bg-amber-50' : 'text-slate-500'
+                className={`relative flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                  active ? 'text-amber-600' : 'text-slate-500'
                 }`}
               >
-                <Icon className="h-4 w-4" />
-                <span className="truncate">{SHORT_LABELS[item.id] || item.label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="mobileNavActivePill"
+                    transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                    className="absolute inset-0 rounded-xl bg-amber-50"
+                  />
+                )}
+                <Icon className="relative z-10 h-4 w-4" />
+                <span className="relative z-10 truncate">{SHORT_LABELS[item.id] || item.label}</span>
               </button>
             );
           })}
@@ -256,51 +269,63 @@ export const AppShell: React.FC<AppShellProps> = ({
           )}
         </nav>
 
-        {/* Mobile More Drawer */}
-        {moreOpen && (
-          <div
-            className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50"
-            onClick={() => setMoreOpen(false)}
-          >
-            <div
-              className="w-full rounded-t-3xl bg-white p-4 pb-[max(16px,env(safe-area-inset-bottom))] shadow-2xl space-y-3"
-              onClick={(e) => e.stopPropagation()}
+        {/* Mobile More Drawer — trượt mượt chuẩn native sheet */}
+        <AnimatePresence>
+          {moreOpen && (
+            <motion.div
+              data-fm-modal="true"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50 backdrop-blur-[1px]"
+              onClick={() => setMoreOpen(false)}
             >
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-extrabold text-slate-900">Mục khác</h3>
-                <button
-                  onClick={() => setMoreOpen(false)}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {overflowItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => {
-                        onSelectTab(item.id);
-                        setMoreOpen(false);
-                      }}
-                      className={`flex flex-col items-center gap-1.5 rounded-2xl border p-3 text-[11px] font-bold transition cursor-pointer ${
-                        active
-                          ? 'border-amber-400 bg-amber-50 text-amber-800'
-                          : 'border-slate-200 bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <Icon className="h-5 w-5" />
-                      <span className="truncate max-w-full">{SHORT_LABELS[item.id] || item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
+              <motion.div
+                initial={{ y: '100%' }}
+                animate={{ y: 0 }}
+                exit={{ y: '100%' }}
+                transition={{ type: 'spring', stiffness: 380, damping: 34 }}
+                className="w-full rounded-t-3xl bg-white p-4 pb-[max(16px,env(safe-area-inset-bottom))] shadow-2xl space-y-3"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-slate-200" />
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-extrabold text-slate-900">Mục khác</h3>
+                  <button
+                    onClick={() => setMoreOpen(false)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {overflowItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => {
+                          onSelectTab(item.id);
+                          setMoreOpen(false);
+                        }}
+                        className={`flex flex-col items-center gap-1.5 rounded-2xl border p-3 text-[11px] font-bold transition cursor-pointer ${
+                          active
+                            ? 'border-amber-400 bg-amber-50 text-amber-800'
+                            : 'border-slate-200 bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        <Icon className="h-5 w-5" />
+                        <span className="truncate max-w-full">{SHORT_LABELS[item.id] || item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

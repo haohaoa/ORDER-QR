@@ -6,6 +6,7 @@ import { AppDialogProvider, useDialog } from './components/AppDialogProvider';
 import { AppShell } from './components/AppShell';
 import { AuthView } from './components/AuthView';
 import { BrandLogo } from './components/BrandLogo';
+import { BrandSplash } from './components/BrandSplash';
 import { GuestOrderView } from './components/GuestOrderView';
 import { TabSkeleton } from './components/TabSkeleton';
 import { AccountsTab } from './components/tabs/AccountsTab';
@@ -573,24 +574,22 @@ const MainApp: React.FC = () => {
         </div>
       )}
 
-      <AnimatePresence mode="wait">
-        {tabLoading ? (
-          <motion.div
-            key={`skel-${activeTab}`}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.14 }}
-          >
-            <TabSkeleton tab={activeTab} />
-          </motion.div>
-        ) : (
+      {tabLoading ? (
+        <motion.div
+          key={`skel-${activeTab}`}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <TabSkeleton tab={activeTab} />
+        </motion.div>
+      ) : (
         <motion.div
           key={activeTab}
-          initial={{ opacity: 0, y: 10 }}
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+          style={{ willChange: 'transform, opacity' }}
         >
           {activeTab === 'dashboard' && (
             <DashboardTab
@@ -656,8 +655,7 @@ const MainApp: React.FC = () => {
             <BackupTab orders={orders} settings={settings} onRefresh={() => loadTab('backup')} />
           )}
         </motion.div>
-        )}
-      </AnimatePresence>
+      )}
     </AppShell>
   );
 };
@@ -699,6 +697,7 @@ export function App() {
     <MotionConfig reducedMotion="user">
       <AppErrorBoundary>
         <AppDialogProvider>
+          <BrandSplash />
           <MainApp />
         </AppDialogProvider>
       </AppErrorBoundary>
