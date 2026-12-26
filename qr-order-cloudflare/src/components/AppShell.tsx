@@ -122,19 +122,14 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 key={item.id}
                 onClick={() => onSelectTab(item.id)}
-                className={`relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
-                  active ? 'text-slate-950 font-bold' : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-200 cursor-pointer ${
+                  active
+                    ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
                 }`}
               >
-                {active && (
-                  <motion.span
-                    layoutId="sidebarActivePill"
-                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                    className="absolute inset-0 rounded-xl bg-amber-400 shadow-sm"
-                  />
-                )}
-                <Icon className="relative z-10 h-4 w-4 shrink-0" />
-                <span className="relative z-10 truncate">{item.label}</span>
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}
@@ -240,19 +235,12 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 key={item.id}
                 onClick={() => onSelectTab(item.id)}
-                className={`relative flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition-colors cursor-pointer ${
-                  active ? 'text-amber-600' : 'text-slate-500'
+                className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition-all duration-200 cursor-pointer ${
+                  active ? 'text-amber-600 bg-amber-50' : 'text-slate-500'
                 }`}
               >
-                {active && (
-                  <motion.span
-                    layoutId="mobileNavActivePill"
-                    transition={{ type: 'spring', stiffness: 480, damping: 36 }}
-                    className="absolute inset-0 rounded-xl bg-amber-50"
-                  />
-                )}
-                <Icon className="relative z-10 h-4 w-4" />
-                <span className="relative z-10 truncate">{SHORT_LABELS[item.id] || item.label}</span>
+                <Icon className="h-4 w-4" />
+                <span className="truncate">{SHORT_LABELS[item.id] || item.label}</span>
               </button>
             );
           })}

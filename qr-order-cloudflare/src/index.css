@@ -15,15 +15,26 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
-    overscroll-behavior-y: none;
   }
 
   /* Cuộn mượt chuẩn app native trên iOS & Android */
   .thin-scroll {
     -webkit-overflow-scrolling: touch;
-    scroll-behavior: smooth;
-    overscroll-behavior: contain;
   }
+}
+
+/* Chuyển tab chỉ dùng opacity (KHÔNG dùng transform để không bao giờ phá position: fixed của modal con!) */
+@keyframes tabFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.tab-fade-in {
+  animation: tabFadeIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Scrollbar tinh gọn cho Sidebar & bảng */
@@ -191,6 +202,79 @@ textarea {
 
 .waiting-pay-alert {
   animation: waitingPayGlow 1.7s ease-in-out infinite;
+}
+
+/* Splash mở app pure CSS compositor (60/120fps, không blur nặng GPU) */
+@keyframes splashLogoPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes splashWordOut {
+  0% {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes splashFadeUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes splashBarFill {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.splash-root {
+  opacity: 1;
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+
+.splash-leave {
+  opacity: 0;
+}
+
+.splash-logo {
+  animation: splashLogoPop 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.splash-wordmark {
+  animation: splashWordOut 380ms cubic-bezier(0.16, 1, 0.3, 1) 160ms both;
+  will-change: transform, opacity;
+}
+
+.splash-tagline {
+  animation: splashFadeUp 300ms cubic-bezier(0.22, 1, 0.36, 1) 300ms both;
+  will-change: transform, opacity;
+}
+
+.splash-bar {
+  animation: splashBarFill 760ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+  will-change: transform;
 }
 
 /* Tôn trọng người dùng bật giảm chuyển động */

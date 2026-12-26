@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { MotionConfig } from 'motion/react';
 import { Lock } from 'lucide-react';
 import { playOrderChime, unlockOrderBell } from './utils/sound';
 import { AppDialogProvider, useDialog } from './components/AppDialogProvider';
 import { AppShell } from './components/AppShell';
 import { AuthView } from './components/AuthView';
-import { BrandLogo } from './components/BrandLogo';
 import { BrandSplash } from './components/BrandSplash';
 import { GuestOrderView } from './components/GuestOrderView';
 import { TabSkeleton } from './components/TabSkeleton';
@@ -513,16 +512,7 @@ const MainApp: React.FC = () => {
   };
 
   if (view === 'booting') {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 p-6 text-center">
-        <BrandLogo className="h-14 w-14 rounded-2xl shadow-lg mb-4 animate-pulse" />
-        <div className="text-sm font-extrabold text-slate-900">Đang vào bàn làm việc...</div>
-        <div className="text-xs text-slate-500 mt-1">Đang xác thực tài khoản nhân viên</div>
-        <div className="mt-4 h-1.5 w-40 overflow-hidden rounded-full bg-slate-200">
-          <div className="h-full w-1/2 rounded-full bg-amber-500 animate-pulse" />
-        </div>
-      </div>
-    );
+    return <div className="min-h-screen bg-slate-950" />;
   }
 
   if (view === 'guest') {
@@ -575,22 +565,11 @@ const MainApp: React.FC = () => {
       )}
 
       {tabLoading ? (
-        <motion.div
-          key={`skel-${activeTab}`}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-        >
+        <div key={`skel-${activeTab}`} className="tab-fade-in">
           <TabSkeleton tab={activeTab} />
-        </motion.div>
+        </div>
       ) : (
-        <motion.div
-          key={activeTab}
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-          style={{ willChange: 'transform, opacity' }}
-        >
+        <div key={activeTab} className="tab-fade-in">
           {activeTab === 'dashboard' && (
             <DashboardTab
               user={user}
@@ -654,7 +633,7 @@ const MainApp: React.FC = () => {
           {activeTab === 'backup' && user.permissions.manageGeneral && (
             <BackupTab orders={orders} settings={settings} onRefresh={() => loadTab('backup')} />
           )}
-        </motion.div>
+        </div>
       )}
     </AppShell>
   );
