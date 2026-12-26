@@ -28,7 +28,7 @@ export const BrandSplash: React.FC<BrandSplashProps> = ({ storeName = 'OrderQR' 
 
   return (
     <div
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-slate-950 select-none pointer-events-none splash-root ${
+      className={`fixed inset-0 z-[300] flex flex-col items-center justify-center bg-slate-950 select-none pointer-events-none splash-root ${
         leaving ? 'splash-leave' : ''
       }`}
     >

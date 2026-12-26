@@ -110,7 +110,7 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => close(dialog.type === 'confirm' ? false : dialog.type === 'prompt' ? null : undefined)}
-              className="absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]"
+              className="absolute inset-0 bg-slate-950/56 backdrop-blur-md"
             />
             <motion.div
               initial={{ opacity: 0, scale: 0.94, y: 8 }}
@@ -175,7 +175,7 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.14 }}
-            className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/30 backdrop-blur-[1.5px] cursor-wait pointer-events-auto select-none"
+            className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/52 backdrop-blur-md cursor-wait pointer-events-auto select-none"
             aria-busy="true"
             aria-live="polite"
           >

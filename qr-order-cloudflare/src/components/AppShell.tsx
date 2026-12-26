@@ -266,7 +266,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50 backdrop-blur-[1px]"
+              className="lg:hidden fixed inset-0 z-[60] flex items-end bg-slate-950/56 backdrop-blur-md"
               onClick={() => setMoreOpen(false)}
             >
               <motion.div
