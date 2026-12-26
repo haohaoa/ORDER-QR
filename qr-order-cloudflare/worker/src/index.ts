@@ -202,11 +202,11 @@ async function ensureDefaultAdmin(env: Env): Promise<void> {
   if (cnt && Number(cnt.c) > 0) return;
   const now = nowIso();
   const id = makeId('usr');
-  const hash = await hashPassword(env, 'Admin@123');
+  const hash = await hashPassword(env, '123456');
   await env.DB.batch([
     env.DB.prepare(
       'INSERT OR IGNORE INTO Users (id, email, fullName, department, passwordHash, status, rolePreset, permManageGeneral, permAdminAccounts, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)'
-    ).bind(id, 'admin@orderqr.local', 'Chủ quán (Admin)', 'Quản trị hệ thống', hash, 'active', 'manager', now, now),
+    ).bind(id, 'admin', 'Chủ quán (Admin)', 'Quản trị hệ thống', hash, 'active', 'manager', now, now),
     env.DB.prepare('INSERT OR IGNORE INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, 'receive'),
     env.DB.prepare('INSERT OR IGNORE INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, 'kitchen'),
     env.DB.prepare('INSERT OR IGNORE INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, 'payment'),
@@ -1416,9 +1416,11 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       if (requireAdmin()) return requireAdmin()!;
       const id = String(payload.userId || payload.id || '');
       const perms = (payload.permissions as { steps?: string[]; manageGeneral?: boolean; adminAccounts?: boolean }) || {};
+      const newPass = String(payload.password || '').trim();
+      const newHash = newPass.length >= 6 ? await hashPassword(env, newPass) : null;
       const stmts: D1PreparedStatement[] = [
-        env.DB.prepare('UPDATE Users SET fullName = COALESCE(?, fullName), department = COALESCE(?, department), status = COALESCE(?, status), rolePreset = COALESCE(?, rolePreset), permManageGeneral = ?, permAdminAccounts = ?, updatedAt = ? WHERE id = ?')
-          .bind(payload.fullName || null, payload.department || null, payload.status || null, payload.rolePreset || null, perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, nowIso(), id),
+        env.DB.prepare('UPDATE Users SET email = COALESCE(?, email), fullName = COALESCE(?, fullName), department = COALESCE(?, department), status = COALESCE(?, status), rolePreset = COALESCE(?, rolePreset), passwordHash = COALESCE(?, passwordHash), permManageGeneral = ?, permAdminAccounts = ?, updatedAt = ? WHERE id = ?')
+          .bind(payload.email ? String(payload.email).trim().toLowerCase() : null, payload.fullName || null, payload.department || null, payload.status || null, payload.rolePreset || null, newHash, perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, nowIso(), id),
         env.DB.prepare('DELETE FROM UserStepPermissions WHERE userId = ?').bind(id),
       ];
       for (const st of perms.steps || []) stmts.push(env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, st));

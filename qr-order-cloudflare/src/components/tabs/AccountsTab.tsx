@@ -624,7 +624,7 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Email đăng nhập *</label>
               <input
-                type="email"
+                type="text"
                 required
                 disabled={!!form.id}
                 value={form.email}
