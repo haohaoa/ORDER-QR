@@ -1,0 +1,26 @@
+name = "orderqr-api"
+main = "worker/src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Cloudflare D1 Database (miễn phí 5 GB, không cần thẻ ngân hàng)
+# Chạy: npx wrangler d1 create orderqr-db
+# Sau đó dán database_id được trả về vào dòng bên dưới
+[[d1_databases]]
+binding = "DB"
+database_name = "orderqr-db"
+database_id = "8382f894-f280-4c6a-a78a-5a63a201801b"
+
+# (Tùy chọn) Nếu bạn muốn lưu ảnh trực tiếp trên Cloudflare R2 (10 GB miễn phí),
+# bỏ dấu # 3 dòng dưới sau khi tạo bucket bằng: npx wrangler r2 bucket create orderqr-media
+# [[r2_buckets]]
+# binding = "MEDIA_BUCKET"
+# bucket_name = "orderqr-media"
+
+# Cron Triggers tự động kiểm tra quá hạn SLA mỗi 15 phút & chốt ca lúc 22:00 giờ VN (15:00 UTC)
+[triggers]
+crons = ["*/15 * * * *", "0 15 * * *"]
+
+[vars]
+AUTH_SALT = "ORDER_QR_CF_SALT_V1"
+# (Tùy chọn) Đặt URL trang Cloudflare Pages cố định của bạn tại đây để link Telegram & QR trỏ đúng domain
+PUBLIC_APP_URL = "https://orderqr-web.pages.dev"

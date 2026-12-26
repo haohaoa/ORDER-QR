@@ -1,0 +1,37 @@
+{
+  "name": "qr-order-cloudflare",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "deploy:api": "npx wrangler deploy",
+    "deploy:web": "vite build && npx wrangler pages deploy dist --project-name=orderqr-web --commit-dirty=true",
+    "deploy:all": "npx wrangler deploy && vite build && npx wrangler pages deploy dist --project-name=orderqr-web --commit-dirty=true",
+    "ship": "node scripts/ship.mjs",
+    "build:gas": "vite build --mode gas && node scripts/copy-gas.mjs",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "html-to-image": "^1.11.13",
+    "lucide-react": "^0.511.0",
+    "motion": "^12.12.1",
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.6",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.6",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vite-plugin-singlefile": "^2.2.0"
+  }
+}
