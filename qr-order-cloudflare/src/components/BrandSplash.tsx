@@ -38,6 +38,35 @@ export const BrandLoader: React.FC<BrandLoaderProps> = ({ label, size = 'md' }) 
   );
 };
 
+interface BrandLoadingOverlayProps {
+  visible: boolean;
+  label?: string;
+}
+
+/**
+ * Overlay loading toàn màn hình dùng chung 1 hiệu ứng duy nhất với màn hình mở app.
+ */
+export const BrandLoadingOverlay: React.FC<BrandLoadingOverlayProps> = ({
+  visible,
+  label = 'Đang xử lý...',
+}) => {
+  if (!visible) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed inset-0 z-[250] flex items-center justify-center bg-white/85 backdrop-blur-sm select-none"
+    >
+      <div className="flex flex-col items-center gap-3">
+        <BrandLoader size="lg" label={label} />
+        <div className="h-[2.5px] w-20 overflow-hidden rounded-full bg-slate-200/80">
+          <div className="h-full w-full rounded-full bg-amber-500 splash-bar" />
+        </div>
+      </div>
+    </div>
+  );
+};
+
 interface BrandSplashProps {
   storeName?: string;
 }

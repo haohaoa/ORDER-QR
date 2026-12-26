@@ -23,7 +23,7 @@ import { CACHE_KEYS, readCache, writeCache } from '../utils/cache';
 import { useDialog } from './AppDialogProvider';
 import { ImageCarousel } from './ImageCarousel';
 import { BrandLogo } from './BrandLogo';
-import { BrandLoader } from './BrandSplash';
+import { BrandLoader, BrandLoadingOverlay } from './BrandSplash';
 
 interface CartEntry {
   key: string;
@@ -674,31 +674,10 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
           )}
         </div>
 
-        {/* Branded Logo Loader + Shimmer Skeleton Cards while loading */}
+        {/* Unified Brand Logo Loader while loading menu */}
         {loading ? (
-          <div className="mt-6 space-y-5">
-            <div className="py-4">
-              <BrandLoader size="md" label="Đang tải thực đơn..." />
-            </div>
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3">
-              {[1, 2, 3, 4, 5, 6].map((i) => (
-                <div
-                  key={i}
-                  className="overflow-hidden rounded-xl sm:rounded-2xl border border-slate-200 bg-white shadow-xs"
-                >
-                  <div className="shimmer-box h-32 sm:h-44 w-full" />
-                  <div className="p-2.5 sm:p-4 space-y-2">
-                    <div className="shimmer-box h-2.5 w-14 rounded" />
-                    <div className="shimmer-box h-4 w-4/5 rounded" />
-                    <div className="shimmer-box h-2.5 w-full rounded" />
-                    <div className="pt-1 flex items-center justify-between">
-                      <div className="shimmer-box h-4 w-16 rounded" />
-                      <div className="shimmer-box h-7 w-14 rounded-lg" />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div className="flex min-h-[45vh] items-center justify-center py-12">
+            <BrandLoader size="lg" label="Đang tải thực đơn..." />
           </div>
         ) : groupedGuestMenu.length === 0 ? (
           <div className="mt-8 rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
@@ -1353,6 +1332,8 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
           </div>
         )}
       </AnimatePresence>
+      {/* Unified Loading Overlay khi khách gửi đơn */}
+      <BrandLoadingOverlay visible={submitting} label="Đang gửi đơn..." />
     </div>
   );
 };

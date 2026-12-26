@@ -175,8 +175,10 @@ export function isLeanWorkflow(
  */
 export function getUserRoleLabel(user: {
   rolePreset?: string;
+  isSuperAdmin?: boolean;
   permissions?: { steps?: string[]; manageGeneral?: boolean; adminAccounts?: boolean };
 }): string {
+  if (user.isSuperAdmin) return 'Super Admin';
   const p = user.permissions || {};
   if (p.adminAccounts && p.manageGeneral) return 'Chủ quán / Quản lý';
   if (p.manageGeneral) return 'Quản lý chung';

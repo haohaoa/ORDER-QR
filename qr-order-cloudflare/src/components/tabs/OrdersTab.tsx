@@ -297,7 +297,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   };
 
   const leanMode = useMemo(() => isLeanWorkflow(workflows), [workflows]);
-  const approvalStepId = leanMode ? 'kitchen' : 'receive';
+  const approvalStepId = activeSteps[0]?.id || (leanMode ? 'kitchen' : 'receive');
 
   const pendingReceiveCount = useMemo(
     () => orders.filter((o) => o.status === 'processing' && o.currentStepId === approvalStepId).length,
@@ -607,8 +607,8 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                       onClick={() => handleAdvance(order, nextStep ? nextStep.name : 'Hoàn tất')}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600 transition cursor-pointer"
                     >
-                      {order.currentStepId === 'receive' && nextStep
-                        ? `Xác nhận → ${nextStep.name}`
+                      {order.currentStepId === approvalStepId && nextStep
+                        ? `Duyệt → ${nextStep.name}`
                         : nextStep
                         ? `Chuyển: ${nextStep.name}`
                         : 'Hoàn tất đơn'}

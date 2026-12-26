@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import type { MenuItem, Order, OrderItem, StoreSettings, TableItem, User, Workflow } from '../../types';
-import { buildVietQrUrl, canPerformStep, elapsedMinutes, formatDateTime, formatVnd, isLeanWorkflow, VN_BANKS } from '../../utils/format';
+import { buildVietQrUrl, canPerformStep, elapsedMinutes, formatDateTime, formatVnd, getActiveWorkflowSteps, isLeanWorkflow, VN_BANKS } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
 import { PrintBillModal } from '../PrintBillModal';
 import type { PrintDocType, PrintReceiptPayload } from '../../utils/printReceipt';
@@ -56,10 +56,11 @@ export const TablesTab: React.FC<TablesTabProps> = ({
   onTablePatched,
 }) => {
   const { confirm, toast } = useDialog();
+  const activeSteps = useMemo(() => getActiveWorkflowSteps(workflows), [workflows]);
+  const activeStepIds = useMemo(() => new Set(activeSteps.map((s) => s.id)), [activeSteps]);
   const leanMode = useMemo(() => isLeanWorkflow(workflows), [workflows]);
-  // Ở Mô hình Tinh gọn: bước xác nhận là 'kitchen' (Bếp làm TẤT CẢ thay nhân viên!)
-  // Ở Mô hình Trung (Quán nhỏ): bước xác nhận là 'receive' (Nhân viên làm, Bếp chỉ nấu)
-  const approvalStepId = leanMode ? 'kitchen' : 'receive';
+  // Bước duyệt luôn khớp với bước đầu tiên thực tế của quy trình quán (handleCreateOrder)
+  const approvalStepId = activeSteps[0]?.id || (leanMode ? 'kitchen' : 'receive');
 
   const canManage = user.permissions.manageGeneral;
   const canApprove = canManage || canPerformStep(user.permissions, approvalStepId);
@@ -182,7 +183,11 @@ export const TablesTab: React.FC<TablesTabProps> = ({
   };
 
   const getPendingOrdersForTable = (activeOrders: Order[]) =>
-    activeOrders.filter((o) => o.status === 'processing' && o.currentStepId === approvalStepId);
+    activeOrders.filter(
+      (o) =>
+        o.status === 'processing' &&
+        (o.currentStepId === approvalStepId || !activeStepIds.has(o.currentStepId))
+    );
 
   const isTableWaitingPayment = (activeOrders: Order[]) => {
     if (activeOrders.length === 0) return false;
@@ -944,7 +949,9 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                     </div>
                   )}
                   {selectedActiveOrders.map((o) => {
-                    const isUnapproved = o.status === 'processing' && o.currentStepId === approvalStepId;
+                    const isUnapproved =
+                      o.status === 'processing' &&
+                      (o.currentStepId === approvalStepId || !activeStepIds.has(o.currentStepId));
                     return (
                       <div
                         key={o.id}

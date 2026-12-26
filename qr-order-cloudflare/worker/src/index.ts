@@ -1301,16 +1301,16 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
 
     case 'approveAllPendingOrders': {
       const tableId = String(payload.tableId || '');
-      const wfs = await getAllWorkflowsHydrated(env);
+      const wfs = await getAllWorkflowsHydrated(env, sid);
       const primary = wfs.find((w) => w.isDefault && w.active) || wfs.find((w) => w.active);
-      const enabled = ((primary?.steps as JsonObj[]) || []).filter((s) => toBool(s.enabled));
-      const targetStep = !enabled.some((s) => s.id === 'receive') && enabled.some((s) => s.id === 'kitchen') ? 'kitchen' : 'receive';
+      const enabled = ((primary?.steps as JsonObj[]) || []).filter((s) => toBool(s.enabled)).sort((a, b) => Number(a.order) - Number(b.order));
+      const targetStep = enabled.length ? String(enabled[0].id) : 'receive';
       if (!user.permissions.manageGeneral && !user.permissions.steps.includes(targetStep)) {
         return { ok: false, error: 'Bạn không có quyền duyệt hàng loạt.' };
       }
       const query = tableId
-        ? env.DB.prepare("SELECT id FROM Orders WHERE status = 'processing' AND currentStepId = ? AND tableId = ?").bind(targetStep, tableId)
-        : env.DB.prepare("SELECT id FROM Orders WHERE status = 'processing' AND currentStepId = ?").bind(targetStep);
+        ? env.DB.prepare("SELECT id FROM Orders WHERE storeId = ? AND status = 'processing' AND currentStepId = ? AND tableId = ?").bind(sid, targetStep, tableId)
+        : env.DB.prepare("SELECT id FROM Orders WHERE storeId = ? AND status = 'processing' AND currentStepId = ?").bind(sid, targetStep);
       const { results } = await query.all<{ id: string }>();
       let count = 0;
       for (const r of results) {
@@ -1892,6 +1892,8 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       // Nếu Super Admin đổi quy trình của quán -> đồng bộ lại các bước cho tất cả quy trình của quán đó
       if (wfPreset) {
         const steps = getPresetSteps(wfPreset);
+        const validStepIds = steps.map((s) => s.id);
+        const firstStepId = validStepIds[0] || 'receive';
         const { results: wfs } = await env.DB.prepare('SELECT id FROM Workflows WHERE storeId = ?').bind(id).all<{ id: string }>();
         const stmts: D1PreparedStatement[] = [];
         for (const w of wfs) {
@@ -1901,6 +1903,13 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
             stmts.push(env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, ?, 1, ?)').bind(makeId('wfs'), w.id, s.id, s.name, s.order, s.sla));
           }
         }
+        // Đồng bộ các đơn đang xử lý bị lệch bước cũ sang bước đầu tiên của quy trình mới
+        const placeholders = validStepIds.map(() => '?').join(',');
+        stmts.push(
+          env.DB.prepare(
+            `UPDATE Orders SET currentStepId = ?, updatedAt = ? WHERE storeId = ? AND status = 'processing' AND currentStepId NOT IN (${placeholders})`
+          ).bind(firstStepId, nowIso(), id, ...validStepIds)
+        );
         if (stmts.length) await env.DB.batch(stmts);
         await bumpOrdersVersion(env, 'workflow', 'Super Admin cập nhật quy trình quán', id);
       }

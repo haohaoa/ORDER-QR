@@ -160,7 +160,9 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div className="flex items-center justify-between gap-2 pt-1">
             <div className="min-w-0">
               <div className="truncate text-xs font-bold text-white">{user.fullName}</div>
-              <div className="truncate text-[10px] font-semibold text-amber-400">{getUserRoleLabel(user)}</div>
+              <div className="truncate text-[10px] font-semibold text-amber-400">
+                {storeName || 'OrderQR'} - {getUserRoleLabel(user)}
+              </div>
             </div>
             <button
               onClick={onLogout}
@@ -188,8 +190,15 @@ export const AppShell: React.FC<AppShellProps> = ({
               <h1 className="truncate text-sm sm:text-base font-extrabold text-slate-900 leading-tight">
                 {visibleItems.find((i) => i.id === activeTab)?.label || 'Quản trị'}
               </h1>
-              <p className="hidden sm:block text-[11px] text-slate-400">
-                <b className="text-amber-700">{getUserRoleLabel(user)}</b> • {user.fullName} • Đồng bộ {lastSyncedAt ? formatTimeShort(lastSyncedAt) : '—'}
+              <p className="truncate text-[10px] sm:text-[11px] text-slate-500 leading-tight mt-0.5">
+                <b className="text-slate-800">{storeName || 'OrderQR'}</b>
+                {' - '}
+                <b className="text-amber-700">{getUserRoleLabel(user)}</b>
+                {' - '}
+                <span className="font-semibold text-slate-700">{user.fullName}</span>
+                <span className="hidden md:inline text-slate-400">
+                  {' '}• Đồng bộ {lastSyncedAt ? formatTimeShort(lastSyncedAt) : '—'}
+                </span>
               </p>
             </div>
           </div>

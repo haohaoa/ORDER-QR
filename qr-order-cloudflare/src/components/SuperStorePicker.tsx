@@ -3,6 +3,7 @@ import { RefreshCw, Store } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import type { StoreItem } from '../types';
 import { formatNumber } from '../utils/format';
+import { BrandLoader } from './BrandSplash';
 
 interface SuperStorePickerProps {
   onSelectStore: (store: StoreItem) => void;
@@ -47,8 +48,8 @@ export const SuperStorePicker: React.FC<SuperStorePickerProps> = ({ onSelectStor
       </div>
 
       {loading && stores.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
-          Đang tải danh sách quán...
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10">
+          <BrandLoader size="md" label="Đang tải danh sách quán..." />
         </div>
       ) : stores.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">

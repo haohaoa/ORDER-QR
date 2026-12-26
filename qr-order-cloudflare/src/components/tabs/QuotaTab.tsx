@@ -11,6 +11,7 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
+import { BrandLoader } from '../BrandSplash';
 import { apiRequest } from '../../services/api';
 import { formatNumber, formatTimeShort } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
@@ -305,7 +306,11 @@ export const QuotaTab: React.FC = () => {
         </>
       ) : (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
-          {loading ? 'Đang lấy số liệu thực tế từ Cloudflare D1...' : 'Bấm "Đo lại ngay" để kiểm tra hạn mức.'}
+          {loading ? (
+            <BrandLoader size="md" label="Đang đo hạn mức Cloudflare D1..." />
+          ) : (
+            'Bấm "Đo lại ngay" để kiểm tra hạn mức.'
+          )}
         </div>
       )}
     </div>
