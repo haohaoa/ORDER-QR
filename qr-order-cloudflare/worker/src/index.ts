@@ -1529,22 +1529,34 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         userRow,
         pushRow,
       ] = await Promise.all([
-        env.DB.prepare('SELECT value FROM Settings WHERE key = ?').bind(usageKey).first<{ value: string }>(),
-        env.DB.prepare('PRAGMA page_count').first<{ page_count: number }>(),
-        env.DB.prepare('PRAGMA page_size').first<{ page_size: number }>(),
+        env.DB.prepare('SELECT value FROM Settings WHERE key = ?').bind(usageKey).first<{ value: string }>().catch(() => null),
+        env.DB.prepare('PRAGMA page_count').first<{ page_count: number }>().catch(() => null),
+        env.DB.prepare('PRAGMA page_size').first<{ page_size: number }>().catch(() => null),
         env.DB.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(length(dataBase64)), 0) AS b64len FROM MediaFiles').first<{ cnt: number; b64len: number }>().catch(() => ({ cnt: 0, b64len: 0 })),
-        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Orders').first<{ cnt: number }>(),
-        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Orders WHERE substr(createdAt, 1, 10) = ?').bind(today).first<{ cnt: number }>(),
-        env.DB.prepare('SELECT COUNT(*) AS cnt FROM MenuItems').first<{ cnt: number }>(),
-        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Tables').first<{ cnt: number }>(),
-        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Users').first<{ cnt: number }>(),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Orders').first<{ cnt: number }>().catch(() => ({ cnt: 0 })),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Orders WHERE substr(createdAt, 1, 10) = ?').bind(today).first<{ cnt: number }>().catch(() => ({ cnt: 0 })),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM MenuItems').first<{ cnt: number }>().catch(() => ({ cnt: 0 })),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Tables').first<{ cnt: number }>().catch(() => ({ cnt: 0 })),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Users').first<{ cnt: number }>().catch(() => ({ cnt: 0 })),
         env.DB.prepare('SELECT COUNT(*) AS cnt FROM PushSubscriptions').first<{ cnt: number }>().catch(() => ({ cnt: 0 })),
       ]);
 
+      const mediaCount = Number(mediaRow?.cnt || 0);
+      const mediaBytes = Math.round(Number(mediaRow?.b64len || 0) * 0.75);
+      const ordersTotal = Number(ordTotalRow?.cnt || 0);
+      const ordersToday = Number(ordTodayRow?.cnt || 0);
+      const menuCount = Number(menuRow?.cnt || 0);
+      const tableCount = Number(tableRow?.cnt || 0);
+      const userCount = Number(userRow?.cnt || 0);
+      const pushDeviceCount = Number(pushRow?.cnt || 0);
+
       const pageCount = Number(pageCntRow?.page_count || 0);
       const pageSize = Number(pageSizeRow?.page_size || 4096);
-      const d1UsedBytes = pageCount * pageSize;
-      const mediaBytes = Math.round(Number(mediaRow?.b64len || 0) * 0.75);
+      // Một số môi trường Cloudflare D1 chặn PRAGMA -> tự ước tính sát thực tế từ số dòng + dung lượng ảnh
+      const d1UsedBytes =
+        pageCount > 0
+          ? pageCount * pageSize
+          : 32768 + mediaBytes + ordersTotal * 1200 + menuCount * 900 + tableCount * 250 + userCount * 400 + pushDeviceCount * 500;
 
       return {
         ok: true,
@@ -1556,14 +1568,14 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           d1LimitBytes: 5 * 1024 * 1024 * 1024,
           d1ReadsLimit: 5000000,
           d1WritesLimit: 100000,
-          mediaCount: Number(mediaRow?.cnt || 0),
+          mediaCount,
           mediaBytes,
-          ordersTotal: Number(ordTotalRow?.cnt || 0),
-          ordersToday: Number(ordTodayRow?.cnt || 0),
-          menuCount: Number(menuRow?.cnt || 0),
-          tableCount: Number(tableRow?.cnt || 0),
-          userCount: Number(userRow?.cnt || 0),
-          pushDeviceCount: Number(pushRow?.cnt || 0),
+          ordersTotal,
+          ordersToday,
+          menuCount,
+          tableCount,
+          userCount,
+          pushDeviceCount,
           checkedAt: nowIso(),
         },
       };
