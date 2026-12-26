@@ -15,6 +15,8 @@ export interface User {
   rolePreset: RolePreset;
   storeId?: string;
   isSuperAdmin?: boolean;
+  storeFeatures?: string[];
+  storeWorkflowPreset?: string;
   permissions: UserPermissions;
   createdAt: string;
   updatedAt: string;
@@ -29,6 +31,8 @@ export interface StoreItem {
   status: 'active' | 'locked';
   plan: string;
   expiresAt: string;
+  features?: string[];
+  workflowPreset?: string;
   createdAt: string;
   updatedAt: string;
   counts?: {

@@ -80,11 +80,17 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [moreOpen, setMoreOpen] = useState(false);
 
   const isManagerOrAdmin = Boolean(user.permissions.manageGeneral || user.permissions.adminAccounts || user.isSuperAdmin);
+  const storeFeatures = Array.isArray(user.storeFeatures) ? user.storeFeatures : null;
   const visibleItems = NAV_ITEMS.filter((item) => {
     if (item.requireSuperAdmin && !user.isSuperAdmin) return false;
     if (item.requireAdminOrManager && !isManagerOrAdmin) return false;
     if (item.requireGeneral && !user.permissions.manageGeneral && !user.isSuperAdmin) return false;
     if (item.requireAccountAdmin && !user.permissions.adminAccounts && !user.isSuperAdmin) return false;
+    // Với tài khoản quán (không phải Super Admin): chỉ hiện đúng 7 quyền mà Super Admin cấp (không cho sửa quy trình/hạn mức/tài liệu)
+    if (!user.isSuperAdmin) {
+      if (item.id === 'workflows' || item.id === 'documents' || item.id === 'quota' || item.id === 'stores') return false;
+      if (storeFeatures && item.id !== 'dashboard' && !storeFeatures.includes(item.id)) return false;
+    }
     return true;
   });
 

@@ -14,7 +14,14 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import type { StoreItem } from '../../types';
-import { formatNumber, getStorePlanMeta, STORE_PLAN_OPTIONS } from '../../utils/format';
+import {
+  formatNumber,
+  getStorePlanMeta,
+  getStoreWorkflowLabel,
+  STORE_FEATURE_OPTIONS,
+  STORE_PLAN_OPTIONS,
+  STORE_WORKFLOW_PRESETS,
+} from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
 
 interface StoresTabProps {
@@ -53,6 +60,8 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
   const [ownerUsername, setOwnerUsername] = useState('');
   const [ownerPassword, setOwnerPassword] = useState('');
   const [plan, setPlan] = useState<string>('1y');
+  const [workflowPreset, setWorkflowPreset] = useState<string>('standard');
+  const [features, setFeatures] = useState<string[]>(() => STORE_FEATURE_OPTIONS.map((f) => f.id));
 
   // Form cập nhật quán đã tạo
   const [editing, setEditing] = useState<{
@@ -64,6 +73,8 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
     plan: string;
     expiresDate: string; // YYYY-MM-DD hoặc rỗng = vĩnh viễn
     status: 'active' | 'locked';
+    workflowPreset: string;
+    features: string[];
   } | null>(null);
 
   const loadStores = useCallback(async () => {
@@ -92,6 +103,8 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
       ownerPassword: ownerPassword.trim() || '123456',
       plan,
       expiresAt,
+      workflowPreset,
+      features,
     });
     if (!res.ok) {
       toast(res.error || 'Không tạo được quán mới', 'error');
@@ -106,6 +119,8 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
     setOwnerUsername('');
     setOwnerPassword('');
     setPlan('1y');
+    setWorkflowPreset('standard');
+    setFeatures(STORE_FEATURE_OPTIONS.map((f) => f.id));
     void loadStores();
   };
 
@@ -119,6 +134,8 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
       plan: st.plan || (st.expiresAt ? '1y' : 'lifetime'),
       expiresDate: st.expiresAt ? st.expiresAt.slice(0, 10) : '',
       status: st.status === 'locked' ? 'locked' : 'active',
+      workflowPreset: st.workflowPreset || 'standard',
+      features: Array.isArray(st.features) ? [...st.features] : STORE_FEATURE_OPTIONS.map((f) => f.id),
     });
   };
 
@@ -142,6 +159,8 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
       plan: editing.plan,
       expiresAt,
       status: editing.status,
+      workflowPreset: editing.workflowPreset,
+      features: editing.features,
     });
     if (!res.ok) {
       toast(res.error || 'Không cập nhật được quán', 'error');
@@ -310,10 +329,13 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
                 <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-extrabold ${planMeta.badgeCls}`}>
                   {planMeta.label}
                 </span>
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
+                  QT: {getStoreWorkflowLabel(st.workflowPreset)}
+                </span>
                 <span className="text-slate-600">
-                  Hạn dùng:{' '}
+                  Hạn:{' '}
                   <b className={isExpired ? 'text-rose-600' : 'text-slate-900'}>
-                    {st.expiresAt ? new Date(st.expiresAt).toLocaleDateString('vi-VN') : 'Không giới hạn (Vĩnh viễn)'}
+                    {st.expiresAt ? new Date(st.expiresAt).toLocaleDateString('vi-VN') : 'Vĩnh viễn'}
                   </b>
                 </span>
               </div>
@@ -489,6 +511,44 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
                   ))}
                 </select>
               </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Chọn quy trình cho quán *</label>
+                <select
+                  value={workflowPreset}
+                  onChange={(e) => setWorkflowPreset(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                >
+                  {STORE_WORKFLOW_PRESETS.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      {wf.label} — {wf.desc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">Cấp quyền tính năng cho quán</label>
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                  {STORE_FEATURE_OPTIONS.map((f) => {
+                    const checked = features.includes(f.id);
+                    return (
+                      <label key={f.id} className="flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setFeatures((prev) =>
+                              prev.includes(f.id) ? prev.filter((x) => x !== f.id) : [...prev, f.id]
+                            )
+                          }
+                        />
+                        {f.label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
             <div className="shrink-0 flex justify-end gap-2 px-5 py-3.5 border-t border-slate-100 bg-slate-50/70">
               <button
@@ -609,6 +669,47 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
                   <option value="active">Đang hoạt động</option>
                   <option value="locked">Tạm khóa quán</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Quy trình của quán (chỉ Super Admin đổi)</label>
+                <select
+                  value={editing.workflowPreset}
+                  onChange={(e) => setEditing({ ...editing, workflowPreset: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                >
+                  {STORE_WORKFLOW_PRESETS.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      {wf.label} — {wf.desc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">Quyền tính năng cấp cho quán</label>
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                  {STORE_FEATURE_OPTIONS.map((f) => {
+                    const checked = editing.features.includes(f.id);
+                    return (
+                      <label key={f.id} className="flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setEditing({
+                              ...editing,
+                              features: checked
+                                ? editing.features.filter((x) => x !== f.id)
+                                : [...editing.features, f.id],
+                            })
+                          }
+                        />
+                        {f.label}
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 

@@ -111,6 +111,8 @@ async function ensureMultiTenantSchema(env: Env): Promise<void> {
     ).run();
     await ensurePushTable(env);
     const alterStmts = [
+      "ALTER TABLE Stores ADD COLUMN featuresJson TEXT DEFAULT ''",
+      "ALTER TABLE Stores ADD COLUMN workflowPreset TEXT DEFAULT 'standard'",
       "ALTER TABLE Users ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
       'ALTER TABLE Users ADD COLUMN isSuperAdmin INTEGER NOT NULL DEFAULT 0',
       "ALTER TABLE Tables ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
@@ -282,6 +284,43 @@ async function ensureDefaultAdmin(env: Env): Promise<void> {
  * HYDRATION HELPERS (USERS / MENU / WORKFLOWS / ORDERS)
  * ============================================================ */
 
+const DEFAULT_STORE_FEATURES = ['tables', 'orders', 'menu', 'accounts', 'notifications', 'backup', 'audit'];
+
+function parseStoreFeatures(raw: unknown): string[] {
+  if (!raw) return [...DEFAULT_STORE_FEATURES];
+  if (Array.isArray(raw)) return raw.map((x) => String(x));
+  try {
+    const parsed = JSON.parse(String(raw));
+    if (Array.isArray(parsed)) return parsed.map((x) => String(x));
+  } catch {
+    // ignore
+  }
+  return [...DEFAULT_STORE_FEATURES];
+}
+
+function getPresetSteps(preset: string): { id: string; name: string; order: number; sla: number }[] {
+  if (preset === 'lean') {
+    return [
+      { id: 'kitchen', name: 'Bếp / Pha chế', order: 1, sla: 15 },
+      { id: 'payment', name: 'Thanh toán', order: 2, sla: 10 },
+    ];
+  }
+  if (preset === 'full') {
+    return [
+      { id: 'receive', name: 'Xác nhận đơn', order: 1, sla: 5 },
+      { id: 'kitchen', name: 'Bếp / Pha chế', order: 2, sla: 15 },
+      { id: 'serve', name: 'Phục vụ', order: 3, sla: 10 },
+      { id: 'payment', name: 'Thanh toán', order: 4, sla: 10 },
+    ];
+  }
+  // 'standard' (mặc định)
+  return [
+    { id: 'receive', name: 'Xác nhận đơn', order: 1, sla: 5 },
+    { id: 'kitchen', name: 'Bếp / Pha chế', order: 2, sla: 15 },
+    { id: 'payment', name: 'Thanh toán', order: 3, sla: 10 },
+  ];
+}
+
 interface HydratedUser {
   id: string;
   email: string;
@@ -291,15 +330,22 @@ interface HydratedUser {
   rolePreset: string;
   storeId: string;
   isSuperAdmin: boolean;
+  storeFeatures?: string[];
+  storeWorkflowPreset?: string;
   permissions: { steps: string[]; manageGeneral: boolean; adminAccounts: boolean };
   createdAt: string;
   updatedAt: string;
 }
 
 async function hydrateUser(env: Env, u: JsonObj): Promise<HydratedUser> {
-  const { results } = await env.DB.prepare('SELECT stepId FROM UserStepPermissions WHERE userId = ?')
-    .bind(String(u.id))
-    .all<{ stepId: string }>();
+  const storeId = String(u.storeId || DEFAULT_STORE_ID);
+  const isSuperAdmin = toBool(u.isSuperAdmin) || String(u.email).toLowerCase() === 'admin';
+  const [{ results }, storeRow] = await Promise.all([
+    env.DB.prepare('SELECT stepId FROM UserStepPermissions WHERE userId = ?').bind(String(u.id)).all<{ stepId: string }>(),
+    isSuperAdmin
+      ? Promise.resolve(null)
+      : env.DB.prepare('SELECT featuresJson, workflowPreset FROM Stores WHERE id = ?').bind(storeId).first<{ featuresJson: string; workflowPreset: string }>().catch(() => null),
+  ]);
   return {
     id: String(u.id),
     email: String(u.email),
@@ -307,8 +353,10 @@ async function hydrateUser(env: Env, u: JsonObj): Promise<HydratedUser> {
     department: String(u.department || ''),
     status: String(u.status || 'active'),
     rolePreset: String(u.rolePreset || 'kitchen'),
-    storeId: String(u.storeId || DEFAULT_STORE_ID),
-    isSuperAdmin: toBool(u.isSuperAdmin) || String(u.email).toLowerCase() === 'admin',
+    storeId,
+    isSuperAdmin,
+    storeFeatures: isSuperAdmin ? [...DEFAULT_STORE_FEATURES, 'workflows', 'documents', 'quota', 'stores'] : parseStoreFeatures(storeRow?.featuresJson),
+    storeWorkflowPreset: storeRow?.workflowPreset || 'standard',
     permissions: {
       steps: results.map((r) => String(r.stepId)),
       manageGeneral: toBool(u.permManageGeneral),
@@ -1417,7 +1465,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
     }
 
     case 'saveWorkflow': {
-      if (requireGeneral()) return requireGeneral()!;
+      if (requireSuper()) return { ok: false, error: 'Chỉ Super Admin hệ thống mới có quyền thay đổi quy trình của quán.' };
       const now = nowIso();
       const id = String(payload.id || makeId('wf'));
       const stmts: D1PreparedStatement[] = [
@@ -1689,6 +1737,8 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
             status: String(s.status || 'active'),
             plan: String(s.plan || 'pro'),
             expiresAt: String(s.expiresAt || ''),
+            features: parseStoreFeatures(s.featuresJson),
+            workflowPreset: String(s.workflowPreset || 'standard'),
             createdAt: String(s.createdAt || ''),
             updatedAt: String(s.updatedAt || ''),
             counts: {
@@ -1731,10 +1781,13 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const wfTaId = makeId('wf_ta');
       const ownerPassHash = await hashPassword(env, ownerPassword);
       const shortPrefix = newStoreId.slice(-4).toUpperCase();
+      const features = parseStoreFeatures(payload.features);
+      const workflowPreset = String(payload.workflowPreset || 'standard');
+      const presetSteps = getPresetSteps(workflowPreset);
 
       const stmts: D1PreparedStatement[] = [
         env.DB.prepare(
-          'INSERT INTO Stores (id, slug, name, ownerName, ownerPhone, status, plan, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO Stores (id, slug, name, ownerName, ownerPhone, status, plan, expiresAt, featuresJson, workflowPreset, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).bind(
           newStoreId,
           rawSlug,
@@ -1742,26 +1795,28 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           String(payload.ownerName || `Chủ ${name}`),
           String(payload.ownerPhone || ''),
           'active',
-          String(payload.plan || 'pro'),
+          String(payload.plan || '1y'),
           String(payload.expiresAt || ''),
+          JSON.stringify(features),
+          workflowPreset,
           now,
           now
         ),
         env.DB.prepare(
           'INSERT INTO Users (id, email, fullName, department, passwordHash, status, rolePreset, permManageGeneral, permAdminAccounts, storeId, isSuperAdmin, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, ?, 0, ?, ?)'
         ).bind(ownerId, ownerUsername, String(payload.ownerName || `Chủ ${name}`), 'Chủ quán', ownerPassHash, 'active', 'manager', newStoreId, now, now),
-        env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), ownerId, 'receive'),
-        env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), ownerId, 'kitchen'),
-        env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), ownerId, 'payment'),
-        // Quy trình mặc định riêng cho quán mới
+        ...presetSteps.map((s) =>
+          env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), ownerId, s.id)
+        ),
+        // Quy trình mặc định riêng cho quán mới theo lựa chọn của Super Admin
         env.DB.prepare('INSERT INTO Workflows (id, name, orderType, active, isDefault, storeId, updatedAt) VALUES (?, ?, ?, 1, 1, ?, ?)').bind(wfDiId, 'Tại bàn', 'dine_in', newStoreId, now),
-        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 1, 1, 5)').bind(makeId('wfs'), wfDiId, 'receive', 'Xác nhận đơn'),
-        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 2, 1, 15)').bind(makeId('wfs'), wfDiId, 'kitchen', 'Bếp / Pha chế'),
-        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 3, 1, 10)').bind(makeId('wfs'), wfDiId, 'payment', 'Thanh toán'),
+        ...presetSteps.map((s) =>
+          env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, ?, 1, ?)').bind(makeId('wfs'), wfDiId, s.id, s.name, s.order, s.sla)
+        ),
         env.DB.prepare('INSERT INTO Workflows (id, name, orderType, active, isDefault, storeId, updatedAt) VALUES (?, ?, ?, 1, 0, ?, ?)').bind(wfTaId, 'Mang đi', 'takeaway', newStoreId, now),
-        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 1, 1, 5)').bind(makeId('wfs'), wfTaId, 'receive', 'Xác nhận đơn'),
-        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 2, 1, 15)').bind(makeId('wfs'), wfTaId, 'kitchen', 'Bếp / Pha chế'),
-        env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, 3, 1, 10)').bind(makeId('wfs'), wfTaId, 'payment', 'Thanh toán'),
+        ...presetSteps.map((s) =>
+          env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, ?, 1, ?)').bind(makeId('wfs'), wfTaId, s.id, s.name, s.order, s.sla)
+        ),
         // 2 loại thực đơn mặc định & 3 bàn mẫu riêng biệt
         env.DB.prepare('INSERT INTO MenuCategories (id, name, sortOrder, description, storeId, updatedAt) VALUES (?, ?, 1, ?, ?, ?)').bind(makeId('cat'), 'Đồ uống', 'Trà, cà phê, nước ngọt', newStoreId, now),
         env.DB.prepare('INSERT INTO MenuCategories (id, name, sortOrder, description, storeId, updatedAt) VALUES (?, ?, 2, ?, ?, ?)').bind(makeId('cat'), 'Món chính', 'Món ăn chính của quán', newStoreId, now),
@@ -1781,8 +1836,10 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       if (requireSuper()) return requireSuper()!;
       const id = String(payload.id || '');
       if (!id) return { ok: false, error: 'Thiếu mã quán.' };
+      const featuresStr = Array.isArray(payload.features) ? JSON.stringify(payload.features.map((x) => String(x))) : null;
+      const wfPreset = payload.workflowPreset ? String(payload.workflowPreset) : null;
       await env.DB.prepare(
-        'UPDATE Stores SET name = COALESCE(?, name), ownerName = COALESCE(?, ownerName), ownerPhone = COALESCE(?, ownerPhone), status = COALESCE(?, status), plan = COALESCE(?, plan), expiresAt = COALESCE(?, expiresAt), updatedAt = ? WHERE id = ?'
+        'UPDATE Stores SET name = COALESCE(?, name), ownerName = COALESCE(?, ownerName), ownerPhone = COALESCE(?, ownerPhone), status = COALESCE(?, status), plan = COALESCE(?, plan), expiresAt = COALESCE(?, expiresAt), featuresJson = COALESCE(?, featuresJson), workflowPreset = COALESCE(?, workflowPreset), updatedAt = ? WHERE id = ?'
       )
         .bind(
           payload.name ?? null,
@@ -1791,12 +1848,28 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           payload.status ?? null,
           payload.plan ?? null,
           payload.expiresAt !== undefined ? String(payload.expiresAt) : null,
+          featuresStr,
+          wfPreset,
           nowIso(),
           id
         )
         .run();
       if (payload.name) await setSetting(env, storeKey(id, 'storeName'), String(payload.name));
-      // Nếu khóa quán -> hủy toàn bộ phiên đăng nhập của nhân viên quán đó (trừ Super Admin)
+      // Nếu Super Admin đổi quy trình của quán -> đồng bộ lại các bước cho tất cả quy trình của quán đó
+      if (wfPreset) {
+        const steps = getPresetSteps(wfPreset);
+        const { results: wfs } = await env.DB.prepare('SELECT id FROM Workflows WHERE storeId = ?').bind(id).all<{ id: string }>();
+        const stmts: D1PreparedStatement[] = [];
+        for (const w of wfs) {
+          stmts.push(env.DB.prepare('DELETE FROM WorkflowStepChecklists WHERE workflowStepId IN (SELECT id FROM WorkflowSteps WHERE workflowId = ?)').bind(w.id));
+          stmts.push(env.DB.prepare('DELETE FROM WorkflowSteps WHERE workflowId = ?').bind(w.id));
+          for (const s of steps) {
+            stmts.push(env.DB.prepare('INSERT INTO WorkflowSteps (id, workflowId, stepId, name, stepOrder, enabled, slaMinutes) VALUES (?, ?, ?, ?, ?, 1, ?)').bind(makeId('wfs'), w.id, s.id, s.name, s.order, s.sla));
+          }
+        }
+        if (stmts.length) await env.DB.batch(stmts);
+        await bumpOrdersVersion(env, 'workflow', 'Super Admin cập nhật quy trình quán', id);
+      }
       if (payload.status && String(payload.status) !== 'active') {
         await env.DB.prepare('DELETE FROM Sessions WHERE userId IN (SELECT id FROM Users WHERE storeId = ? AND isSuperAdmin = 0)').bind(id).run();
       }

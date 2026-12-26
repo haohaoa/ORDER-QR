@@ -247,3 +247,23 @@ export function getStorePlanMeta(plan?: string, expiresAt?: string): { label: st
   if (key === 'free') return { label: 'Dùng thử (Free)', badgeCls: 'bg-slate-100 text-slate-700 border-slate-200' };
   return { label: 'Gói Pro', badgeCls: 'bg-amber-50 text-amber-800 border-amber-200' };
 }
+
+export const STORE_FEATURE_OPTIONS = [
+  { id: 'tables', label: 'Bàn & Mã QR' },
+  { id: 'orders', label: 'Đơn hàng & Bếp' },
+  { id: 'menu', label: 'Thực đơn' },
+  { id: 'accounts', label: 'Tài khoản quán' },
+  { id: 'notifications', label: 'Thông báo điện thoại' },
+  { id: 'backup', label: 'Sao lưu Excel' },
+  { id: 'audit', label: 'Nhật ký hoạt động' },
+] as const;
+
+export const STORE_WORKFLOW_PRESETS = [
+  { id: 'lean', label: 'Quán nhỏ (Gọn)', desc: 'Bếp / Pha chế → Thanh toán' },
+  { id: 'standard', label: 'Chuẩn (Khuyên dùng)', desc: 'Xác nhận đơn → Bếp / Pha chế → Thanh toán' },
+  { id: 'full', label: 'Đầy đủ', desc: 'Xác nhận → Bếp → Phục vụ → Thanh toán' },
+] as const;
+
+export function getStoreWorkflowLabel(preset?: string): string {
+  return STORE_WORKFLOW_PRESETS.find((p) => p.id === preset)?.label || 'Chuẩn (Khuyên dùng)';
+}
