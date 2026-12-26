@@ -1511,8 +1511,105 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       return { ok: false, error: firstErr || 'Không gửi được thông báo tới thiết bị nào.' };
     }
 
+    case 'getSystemUsage': {
+      if (requireGeneral()) return requireGeneral()!;
+      const today = todayVnStr();
+      // Đẩy phần đếm đang giữ trong RAM xuống D1 trước khi đọc
+      await flushRequestCounter(env, today);
+      const usageKey = `usage_req_${today}`;
+      const [
+        reqRow,
+        pageCntRow,
+        pageSizeRow,
+        mediaRow,
+        ordTotalRow,
+        ordTodayRow,
+        menuRow,
+        tableRow,
+        userRow,
+        pushRow,
+      ] = await Promise.all([
+        env.DB.prepare('SELECT value FROM Settings WHERE key = ?').bind(usageKey).first<{ value: string }>(),
+        env.DB.prepare('PRAGMA page_count').first<{ page_count: number }>(),
+        env.DB.prepare('PRAGMA page_size').first<{ page_size: number }>(),
+        env.DB.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(length(dataBase64)), 0) AS b64len FROM MediaFiles').first<{ cnt: number; b64len: number }>().catch(() => ({ cnt: 0, b64len: 0 })),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Orders').first<{ cnt: number }>(),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Orders WHERE substr(createdAt, 1, 10) = ?').bind(today).first<{ cnt: number }>(),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM MenuItems').first<{ cnt: number }>(),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Tables').first<{ cnt: number }>(),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM Users').first<{ cnt: number }>(),
+        env.DB.prepare('SELECT COUNT(*) AS cnt FROM PushSubscriptions').first<{ cnt: number }>().catch(() => ({ cnt: 0 })),
+      ]);
+
+      const pageCount = Number(pageCntRow?.page_count || 0);
+      const pageSize = Number(pageSizeRow?.page_size || 4096);
+      const d1UsedBytes = pageCount * pageSize;
+      const mediaBytes = Math.round(Number(mediaRow?.b64len || 0) * 0.75);
+
+      return {
+        ok: true,
+        usage: {
+          today,
+          requestsToday: Number(reqRow?.value || 0),
+          requestsLimit: 100000,
+          d1UsedBytes,
+          d1LimitBytes: 5 * 1024 * 1024 * 1024,
+          d1ReadsLimit: 5000000,
+          d1WritesLimit: 100000,
+          mediaCount: Number(mediaRow?.cnt || 0),
+          mediaBytes,
+          ordersTotal: Number(ordTotalRow?.cnt || 0),
+          ordersToday: Number(ordTodayRow?.cnt || 0),
+          menuCount: Number(menuRow?.cnt || 0),
+          tableCount: Number(tableRow?.cnt || 0),
+          userCount: Number(userRow?.cnt || 0),
+          pushDeviceCount: Number(pushRow?.cnt || 0),
+          checkedAt: nowIso(),
+        },
+      };
+    }
+
     default:
       return { ok: false, error: `Hành động chưa được hỗ trợ trên Cloudflare Worker: ${action}` };
+  }
+}
+
+/* ============================================================
+ * LIGHTWEIGHT REQUEST COUNTER (RAM BUFFER → FLUSH MỖI 25 REQUEST)
+ * ============================================================ */
+let memReqDay = '';
+let memReqPending = 0;
+
+async function flushRequestCounter(env: Env, day: string): Promise<void> {
+  if (memReqPending <= 0) return;
+  const delta = memReqPending;
+  const targetDay = memReqDay || day;
+  memReqPending = 0;
+  memReqDay = day;
+  const key = `usage_req_${targetDay}`;
+  try {
+    const existing = await env.DB.prepare('SELECT value FROM Settings WHERE key = ?').bind(key).first<{ value: string }>();
+    const nextVal = Number(existing?.value || 0) + delta;
+    await env.DB.prepare(
+      'INSERT INTO Settings (key, value, updatedAt) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt'
+    )
+      .bind(key, String(nextVal), nowIso())
+      .run();
+  } catch {
+    // ignore counter errors
+  }
+}
+
+function trackRequest(env: Env, ctx: ExecutionContext): void {
+  const today = todayVnStr();
+  if (memReqDay && memReqDay !== today) {
+    const prevDay = memReqDay;
+    ctx.waitUntil(flushRequestCounter(env, prevDay));
+  }
+  memReqDay = today;
+  memReqPending += 1;
+  if (memReqPending >= 25) {
+    ctx.waitUntil(flushRequestCounter(env, today));
   }
 }
 
@@ -1524,6 +1621,7 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
 
+    trackRequest(env, ctx);
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/') {
       return json({ ok: true, service: 'OrderQR Cloudflare Worker + D1 + Web Push', time: nowIso() });

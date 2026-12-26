@@ -1,10 +1,36 @@
-import React, { useState } from 'react';
-import { DatabaseBackup, Download, FileSpreadsheet, Save, Upload } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Activity, DatabaseBackup, Download, FileSpreadsheet, HardDrive, RefreshCw, Save, Upload } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import type { Order, StoreSettings } from '../../types';
 import { exportFullBackupExcel, exportOrdersReportExcel, importFullBackupExcel } from '../../utils/excel';
-import { buildVietQrUrl, VN_BANKS } from '../../utils/format';
+import { buildVietQrUrl, formatNumber, VN_BANKS } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
+
+interface SystemUsageData {
+  today: string;
+  requestsToday: number;
+  requestsLimit: number;
+  d1UsedBytes: number;
+  d1LimitBytes: number;
+  d1ReadsLimit: number;
+  d1WritesLimit: number;
+  mediaCount: number;
+  mediaBytes: number;
+  ordersTotal: number;
+  ordersToday: number;
+  menuCount: number;
+  tableCount: number;
+  userCount: number;
+  pushDeviceCount: number;
+  checkedAt: string;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 interface BackupTabProps {
   orders: Order[];
@@ -14,6 +40,19 @@ interface BackupTabProps {
 
 export const BackupTab: React.FC<BackupTabProps> = ({ orders, settings, onRefresh }) => {
   const { confirm, toast } = useDialog();
+  const [usage, setUsage] = useState<SystemUsageData | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+
+  const loadUsage = useCallback(async () => {
+    setUsageLoading(true);
+    const res = await apiRequest<{ usage?: SystemUsageData }>('getSystemUsage');
+    setUsageLoading(false);
+    if (res.ok && res.usage) setUsage(res.usage);
+  }, []);
+
+  useEffect(() => {
+    void loadUsage();
+  }, [loadUsage]);
   const [storeName, setStoreName] = useState(settings?.storeName || 'OrderQR Bistro');
   const [dailyReportHour, setDailyReportHour] = useState(settings?.dailyReportHour ?? 22);
   const [holidaysText, setHolidaysText] = useState((settings?.holidays || []).join('\n'));
@@ -83,6 +122,118 @@ export const BackupTab: React.FC<BackupTabProps> = ({ orders, settings, onRefres
 
   return (
     <div className="space-y-6">
+      {/* Cloudflare Free Quota Monitor */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+              <Activity className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900">Hạn mức Cloudflare Free</h3>
+              <p className="text-[11px] text-slate-500">
+                Theo dõi trực tiếp để biết khi nào sắp chạm trần &amp; cần nâng cấp gói $5/tháng
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => void loadUsage()}
+            disabled={usageLoading}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${usageLoading ? 'animate-spin text-amber-600' : ''}`} />
+            {usageLoading ? 'Đang đo...' : 'Đo lại'}
+          </button>
+        </div>
+
+        {usage ? (
+          (() => {
+            const reqPct = Math.min(100, (usage.requestsToday / usage.requestsLimit) * 100);
+            const d1Pct = Math.min(100, (usage.d1UsedBytes / usage.d1LimitBytes) * 100);
+            const maxPct = Math.max(reqPct, d1Pct);
+            const statusTone =
+              maxPct >= 90
+                ? { label: 'Sắp chạm trần — Nên nâng cấp $5/tháng', cls: 'bg-rose-50 text-rose-700 border-rose-200' }
+                : maxPct >= 70
+                ? { label: 'Đang dùng cao — Theo dõi thêm', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
+                : { label: 'Rất an toàn — Chưa cần nâng cấp', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+            const barColor = (pct: number) =>
+              pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-amber-500' : 'bg-emerald-500';
+
+            return (
+              <div className="space-y-4">
+                <div className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold ${statusTone.cls}`}>
+                  <span>{statusTone.label}</span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Worker Requests Today */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-700">Lượt gọi Worker hôm nay ({usage.today})</span>
+                      <span className="font-extrabold text-slate-900">{reqPct.toFixed(2)}%</span>
+                    </div>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${barColor(reqPct)}`}
+                        style={{ width: `${Math.max(reqPct, 1)}%` }}
+                      />
+                    </div>
+                    <div className="flex justify-between text-[11px] text-slate-500">
+                      <span>Đã dùng: <b className="text-slate-800">{formatNumber(usage.requestsToday)}</b> lượt</span>
+                      <span>Trần Free: <b>{formatNumber(usage.requestsLimit)}</b>/ngày</span>
+                    </div>
+                  </div>
+
+                  {/* D1 Storage */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1 font-bold text-slate-700">
+                        <HardDrive className="h-3.5 w-3.5" /> Dung lượng Database D1
+                      </span>
+                      <span className="font-extrabold text-slate-900">{d1Pct.toFixed(3)}%</span>
+                    </div>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${barColor(d1Pct)}`}
+                        style={{ width: `${Math.max(d1Pct, 1)}%` }}
+                      />
+                    </div>
+                    <div className="flex justify-between text-[11px] text-slate-500">
+                      <span>
+                        Đã dùng: <b className="text-slate-800">{formatBytes(usage.d1UsedBytes)}</b>
+                        {usage.mediaCount > 0 ? ` (Ảnh: ${formatBytes(usage.mediaBytes)} / ${usage.mediaCount} file)` : ''}
+                      </span>
+                      <span>Trần Free: <b>5 GB</b></span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
+                  {[
+                    { label: 'Đơn hôm nay', val: usage.ordersToday },
+                    { label: 'Tổng đơn', val: usage.ordersTotal },
+                    { label: 'Món ăn', val: usage.menuCount },
+                    { label: 'Số bàn', val: usage.tableCount },
+                    { label: 'Tài khoản', val: usage.userCount },
+                    { label: 'Máy Push', val: usage.pushDeviceCount },
+                  ].map((item) => (
+                    <div key={item.label} className="rounded-xl border border-slate-100 bg-slate-50 px-2 py-2">
+                      <div className="text-sm sm:text-base font-black text-slate-900">{formatNumber(item.val)}</div>
+                      <div className="text-[10px] font-semibold text-slate-500">{item.label}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()
+        ) : (
+          <div className="py-4 text-center text-xs text-slate-400">
+            {usageLoading ? 'Đang lấy số liệu thực tế từ Cloudflare D1...' : 'Bấm "Đo lại" để kiểm tra hạn mức.'}
+          </div>
+        )}
+      </div>
+
       {/* Excel cards */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex flex-col justify-between">

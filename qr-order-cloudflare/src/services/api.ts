@@ -30,6 +30,7 @@ const READ_ACTIONS = new Set([
   'checkOrdersVersion',
   'getVapidPublicKey',
   'listPushSubscriptions',
+  'getSystemUsage',
   'listUsers',
   'authMe',
 ]);
