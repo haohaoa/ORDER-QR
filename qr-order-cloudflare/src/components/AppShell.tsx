@@ -149,24 +149,19 @@ export const AppShell: React.FC<AppShellProps> = ({
       );
     });
 
-  const checkShiftLocation = async (onEntry = false) => {
-    if (!isStaffOnly || !gpsEnabled) return;
-    setGpsStatus((prev) => (prev === 'ok' ? prev : 'checking'));
+  const checkShiftLocation = async () => {
+    if (!isStaffOnly || !user.isOnShift || !gpsEnabled) return;
     const loc = await getCurrentCoords();
     if (!loc.ok) {
-      setGpsStatus(loc.denied ? 'denied' : 'unsupported');
-      setGpsError(loc.message);
-      // Nếu nhân viên ĐÃ VÀO HỆ THỐNG (đang trong ca) mà tắt định vị -> đá ra ngay khỏi hệ thống!
-      if (user.isOnShift && !onEntry) {
+      if (loc.denied) {
+        setGpsStatus('denied');
+        setGpsError(loc.message);
         kickOutForGps('Bạn đã tắt định vị GPS! Hệ thống đã tự động đưa bạn ra ngoài.');
-      } else if (user.isOnShift && onEntry) {
-        kickOutForGps('Cần bật định vị GPS để truy cập hệ thống. Đã đưa bạn ra ngoài.');
       }
       return;
     }
     setGpsStatus('ok');
     setGpsError('');
-    if (!user.isOnShift) return;
     const res = await apiRequest<{
       inRange?: boolean;
       distance?: number;
@@ -197,27 +192,17 @@ export const AppShell: React.FC<AppShellProps> = ({
     kickedRef.current = false;
   }, [user.id]);
 
+  // Chỉ theo dõi vị trí & quyền GPS khi nhân viên ĐÃ CHECK-IN (không tự chặn trước khi bấm Check-in)
   useEffect(() => {
-    if (!isStaffOnly || !gpsEnabled) {
+    if (!isStaffOnly || !user.isOnShift || !gpsEnabled) {
       setOutOfRangeInfo(null);
-      setGpsStatus('idle');
-      setGpsError('');
       return;
     }
-    // Kiểm tra định vị NGAY khi nhân viên vào app (kể cả chưa Check-in)
-    void checkShiftLocation(true);
 
-    // Lắng nghe quyền Vị trí thời gian thực: tắt phát là đá ra ngay!
     let permStatus: PermissionStatus | null = null;
     const onPermChange = () => {
       if (permStatus && permStatus.state === 'denied') {
-        setGpsStatus('denied');
-        setGpsError('Bạn đã tắt quyền Vị trí (GPS). Vui lòng bật lại để sử dụng hệ thống.');
-        if (user.isOnShift) {
-          kickOutForGps('Bạn đã tắt định vị GPS! Hệ thống đã tự động đưa bạn ra ngoài.');
-        }
-      } else if (permStatus && permStatus.state === 'granted') {
-        void checkShiftLocation(false);
+        kickOutForGps('Bạn đã tắt định vị GPS! Hệ thống đã tự động đưa bạn ra ngoài.');
       }
     };
     if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
@@ -225,8 +210,8 @@ export const AppShell: React.FC<AppShellProps> = ({
         .query({ name: 'geolocation' as PermissionName })
         .then((ps) => {
           permStatus = ps;
-          if (ps.state === 'denied' && user.isOnShift) {
-            kickOutForGps('Cần bật định vị GPS để truy cập hệ thống. Đã đưa bạn ra ngoài.');
+          if (ps.state === 'denied') {
+            kickOutForGps('Bạn đã tắt định vị GPS! Hệ thống đã tự động đưa bạn ra ngoài.');
             return;
           }
           ps.addEventListener('change', onPermChange);
@@ -235,11 +220,11 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
 
     const id = window.setInterval(() => {
-      void checkShiftLocation(false);
-    }, user.isOnShift ? 30_000 : 60_000);
+      void checkShiftLocation();
+    }, 60_000);
     const onVis = () => {
       if (document.visibilityState === 'visible') {
-        void checkShiftLocation(false);
+        void checkShiftLocation();
       }
     };
     document.addEventListener('visibilitychange', onVis);
@@ -253,27 +238,31 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const handleCheckIn = async () => {
     setShiftBusy(true);
+    setGpsError('');
     let coords: { lat?: number; lng?: number } = {};
     if (gpsEnabled && isStaffOnly) {
       setGpsStatus('checking');
       const loc = await getCurrentCoords();
       if (!loc.ok) {
         setGpsStatus(loc.denied ? 'denied' : 'unsupported');
-        setGpsError(loc.message);
+        const msg = 'Chưa bật vị trí (GPS). Vui lòng bật vị trí trên điện thoại rồi thử lại!';
+        setGpsError(msg);
         setShiftBusy(false);
-        toast(loc.message, 'error');
+        toast(msg, 'error');
         return;
       }
       setGpsStatus('ok');
-      setGpsError('');
       coords = { lat: loc.lat, lng: loc.lng };
     }
     const res = await apiRequest<{ user?: User }>('checkInShift', coords);
     setShiftBusy(false);
     if (!res.ok) {
-      toast(res.error || 'Không thể check-in ca làm', 'error');
+      const msg = res.error || 'Không thể check-in ca làm';
+      setGpsError(msg);
+      toast(msg, 'error');
       return;
     }
+    setGpsError('');
     if (res.user && onUserUpdated) onUserUpdated(res.user);
     toast('Đã Check-in vào ca! Bắt đầu nhận thông báo đơn hàng.', 'success');
   };
@@ -402,74 +391,44 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
 
             {gpsEnabled ? (
-              gpsStatus === 'ok' ? (
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-left text-xs space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-extrabold text-emerald-900">
-                    <LocateFixed className="h-4 w-4 text-emerald-600 shrink-0" />
-                    Đã bật định vị GPS (bán kính {storeGps?.radius || 150}m)
-                  </div>
-                  <p className="text-[11px] text-emerald-800 leading-relaxed">
-                    Giữ nguyên định vị trong suốt ca làm. Nếu tắt GPS sẽ bị đăng xuất ngay; rời quán quá 15 phút sẽ cảnh báo &amp; tự động tan ca.
-                  </p>
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-left text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 font-extrabold text-emerald-900">
+                  <LocateFixed className="h-4 w-4 text-emerald-600 shrink-0" />
+                  Chấm công GPS đang bật (bán kính {storeGps?.radius || 150}m)
                 </div>
-              ) : (
-                <div className="rounded-2xl border border-rose-300 bg-rose-50 p-3.5 text-left text-xs space-y-2">
-                  <div className="flex items-center gap-1.5 font-extrabold text-rose-900">
-                    <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
-                    {gpsStatus === 'checking'
-                      ? 'Đang kiểm tra định vị GPS...'
-                      : 'Chưa bật định vị GPS — Không thể vào hệ thống'}
+                <p className="text-[11px] text-emerald-800 leading-relaxed">
+                  Bấm <b>Check-in vào ca ngay</b> để hệ thống kiểm tra vị trí của bạn tại quán.
+                </p>
+                {gpsError && (
+                  <div className="mt-2 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700">
+                    {gpsError}
                   </div>
-                  <p className="text-[11px] text-rose-800 leading-relaxed">
-                    {gpsError || 'Quán yêu cầu nhân viên bật Vị trí (GPS) trước khi vào hệ thống.'}
-                  </p>
-                </div>
-              )
+                )}
+              </div>
             ) : (
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
                 Quán chưa bật định vị GPS — giờ làm của bạn vẫn được ghi nhận đầy đủ khi bấm Check-in &amp; Tan ca.
               </div>
             )}
 
-            {gpsEnabled && gpsStatus !== 'ok' ? (
-              <button
-                type="button"
-                disabled={gpsStatus === 'checking'}
-                onClick={() => void checkShiftLocation(true)}
-                className="w-full h-12 rounded-2xl bg-amber-400 text-sm font-black text-slate-950 shadow-md hover:bg-amber-300 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer inline-flex items-center justify-center gap-2"
-              >
-                {gpsStatus === 'checking' ? (
-                  <>
-                    <RefreshCw className="h-4 w-4 animate-spin" />
-                    <span>Đang kiểm tra định vị...</span>
-                  </>
-                ) : (
-                  <>
-                    <LocateFixed className="h-4 w-4" />
-                    <span>Bật định vị &amp; Kiểm tra lại</span>
-                  </>
-                )}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={shiftBusy}
-                onClick={() => void handleCheckIn()}
-                className="w-full h-12 rounded-2xl bg-emerald-600 text-sm font-black text-white shadow-md shadow-emerald-600/20 hover:bg-emerald-700 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer inline-flex items-center justify-center gap-2"
-              >
-                {shiftBusy ? (
-                  <>
-                    <RefreshCw className="h-4 w-4 animate-spin" />
-                    <span>{gpsEnabled ? 'Đang kiểm tra vị trí GPS...' : 'Đang vào ca...'}</span>
-                  </>
-                ) : (
-                  <>
-                    <LocateFixed className="h-4 w-4" />
-                    <span>Check-in vào ca ngay</span>
-                  </>
-                )}
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={shiftBusy}
+              onClick={() => void handleCheckIn()}
+              className="w-full h-12 rounded-2xl bg-emerald-600 text-sm font-black text-white shadow-md shadow-emerald-600/20 hover:bg-emerald-700 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              {shiftBusy ? (
+                <>
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  <span>{gpsEnabled ? 'Đang kiểm tra vị trí GPS...' : 'Đang vào ca...'}</span>
+                </>
+              ) : (
+                <>
+                  <LocateFixed className="h-4 w-4" />
+                  <span>Check-in vào ca ngay</span>
+                </>
+              )}
+            </button>
 
             <p className="text-[11px] text-slate-400">
               Lưu ý: Khi hết ca nhớ bấm <b>Tan ca</b> để hệ thống tính đúng giờ làm việc.
@@ -498,7 +457,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             <div className="grid grid-cols-1 gap-2">
               <button
                 type="button"
-                onClick={() => void checkShiftLocation(false)}
+                onClick={() => void checkShiftLocation()}
                 className="h-11 rounded-xl bg-amber-400 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
               >
                 Đã bật GPS — Kiểm tra lại

@@ -302,30 +302,13 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
               <h2 className="text-lg sm:text-xl font-black text-slate-900">
                 Chưa cấu hình tọa độ quán
               </h2>
-              <p className="text-xs text-slate-600 leading-relaxed max-w-md mx-auto">
-                Vui lòng thiết lập vị trí tọa độ GPS của quán trước khi sử dụng bảng tính lương và lịch sử chấm công.
-              </p>
             </div>
           </div>
 
           {isManager ? (
             <>
-              <div className="rounded-2xl bg-white border border-amber-200 p-4 text-xs text-slate-700 space-y-2.5">
-                <div className="font-extrabold text-amber-950 text-sm">
-                  Tài liệu hướng dẫn bật định vị &amp; lấy tọa độ quán
-                </div>
-                <div className="space-y-1.5 leading-relaxed">
-                  <div><b>Bước 1 — Bật Vị trí trên thiết bị:</b></div>
-                  <div className="pl-3 text-[11px] text-slate-600">
-                    • <b>iPhone (Safari):</b> Cài đặt → Quyền riêng tư &amp; Bảo mật → Dịch vụ định vị (Bật) → Safari → Cho phép khi dùng ứng dụng.
-                  </div>
-                  <div className="pl-3 text-[11px] text-slate-600">
-                    • <b>Android (Chrome):</b> Bật Định vị (Location) trên thanh trạng thái → bấm biểu tượng ổ khóa cạnh địa chỉ web → Quyền → Vị trí (Cho phép).
-                  </div>
-                  <div><b>Bước 2 — Đứng đúng vị trí quán:</b> Đứng gần quầy thu ngân hoặc chính giữa quán để tâm bán kính phủ đều.</div>
-                  <div><b>Bước 3 — Bấm &ldquo;Lấy tọa độ quán&rdquo;:</b> Đợi <b>3–5 giây</b> để điện thoại chốt tọa độ có sai số nhỏ nhất.</div>
-                  <div><b>Bước 4 — Lưu kích hoạt:</b> Chọn bán kính (<b>100m / 150m / 200m</b>) rồi bấm <b>Xác nhận &amp; bật GPS</b>.</div>
-                </div>
+              <div className="rounded-2xl bg-white border border-amber-200 px-4 py-3 text-center text-xs font-bold text-amber-950">
+                Bật định vị GPS trên thiết bị rồi bấm <b>Lấy tọa độ quán</b>
               </div>
 
               {samplingGps && (

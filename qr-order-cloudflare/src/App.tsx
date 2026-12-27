@@ -20,6 +20,7 @@ import { OrdersTab } from './components/tabs/OrdersTab';
 import { PayrollTab } from './components/tabs/PayrollTab';
 import { TablesTab } from './components/tabs/TablesTab';
 import { PushNotificationsTab } from './components/tabs/PushNotificationsTab';
+import { PushSetupGate } from './components/PushSetupGate';
 import { QuotaTab } from './components/tabs/QuotaTab';
 import { StoresTab } from './components/tabs/StoresTab';
 import { WorkflowsTab } from './components/tabs/WorkflowsTab';
@@ -388,45 +389,28 @@ const MainApp: React.FC = () => {
 
   // Mặc định luôn tự động bật thông báo đẩy (Web Push) cho nhân viên / chủ quán
   const autoPushTriedRef = useRef<string>('');
+  const [pushGateDismissed, setPushGateDismissed] = useState(false);
+
+  useEffect(() => {
+    setPushGateDismissed(false);
+  }, [user?.id]);
+
   useEffect(() => {
     if (view !== 'staff' || !user) return;
-    if (!isPushSupported() || isPushOptedOut()) return;
+    if (!isPushSupported()) return;
+    if (Notification.permission !== 'granted') return;
     if (autoPushTriedRef.current === user.id) return;
+    autoPushTriedRef.current = user.id;
 
-    const runAutoSubscribe = async () => {
-      if (autoPushTriedRef.current === user.id) return;
-      autoPushTriedRef.current = user.id;
-      const res = await subscribeCurrentDevice({
-        vapidPublicKey: vapidPublicKey || undefined,
-        deviceLabel: detectDeviceLabel(user.fullName),
-        notifyNewOrder: true,
-        notifyStep: true,
-        notifyIssue: true,
-        notifyReport: true,
-      });
-      if (res.ok) {
-        toast('Đã tự động bật thông báo đẩy trên thiết bị này!', 'success');
-      }
-    };
-
-    // Nếu đã cấp quyền rồi -> đăng ký ngầm ngay lập tức (0 chạm)
-    if (Notification.permission === 'granted') {
-      void runAutoSubscribe();
-      return;
-    }
-
-    // Nếu lần đầu chưa cấp quyền -> tự xin quyền ở lần chạm (click) đầu tiên (bắt buộc bởi Chrome/iOS Safari)
-    if (Notification.permission === 'default') {
-      const onFirstTouch = () => {
-        window.removeEventListener('click', onFirstTouch);
-        void runAutoSubscribe();
-      };
-      window.addEventListener('click', onFirstTouch, { once: true });
-      return () => {
-        window.removeEventListener('click', onFirstTouch);
-      };
-    }
-  }, [view, user, vapidPublicKey, toast]);
+    void subscribeCurrentDevice({
+      vapidPublicKey: vapidPublicKey || undefined,
+      deviceLabel: detectDeviceLabel(user.fullName),
+      notifyNewOrder: true,
+      notifyStep: true,
+      notifyIssue: true,
+      notifyReport: true,
+    });
+  }, [view, user, vapidPublicKey]);
 
   // Smart Polling 5 giây dùng CacheService (0 lượt đọc Sheet nếu chưa có thay đổi)
   useEffect(() => {
@@ -685,7 +669,20 @@ const MainApp: React.FC = () => {
       activeTab !== 'notifications'
   );
 
+  const needsPushSetup =
+    !pushGateDismissed &&
+    !(isPushSupported() && typeof Notification !== 'undefined' && Notification.permission === 'granted');
+
   return (
+    <>
+    {needsPushSetup && (
+      <PushSetupGate
+        user={user}
+        vapidPublicKey={vapidPublicKey}
+        onConfigured={() => setPushGateDismissed(true)}
+        onLogout={handleLogout}
+      />
+    )}
     <AppShell
       user={user}
       activeTab={activeTab}
@@ -847,6 +844,7 @@ const MainApp: React.FC = () => {
         </div>
       )}
     </AppShell>
+    </>
   );
 };
 

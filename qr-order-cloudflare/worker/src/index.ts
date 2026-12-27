@@ -1843,14 +1843,14 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
           return {
             ok: false,
-            error: 'Quán đã bật chấm công GPS. Vui lòng bật vị trí (Location) để check-in vào ca!',
+            error: 'Chưa bật vị trí (GPS). Vui lòng bật vị trí trên điện thoại để check-in!',
           };
         }
         const dist = Math.round(haversineMeters(lat, lng, gps.lat, gps.lng));
         if (dist > gps.radius) {
           return {
             ok: false,
-            error: `Bạn đang cách quán ${dist}m (cho phép tối đa ${gps.radius}m). Hãy di chuyển đến quán để check-in!`,
+            error: `Bạn chưa đến quán (đang cách quán ${dist}m, cho phép tối đa ${gps.radius}m).`,
           };
         }
         checkInNote = checkInNote ? `${checkInNote} • GPS ${dist}m` : `GPS ${dist}m`;
