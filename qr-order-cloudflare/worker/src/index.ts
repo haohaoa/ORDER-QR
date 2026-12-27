@@ -1942,6 +1942,12 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
             `UPDATE Orders SET currentStepId = ?, updatedAt = ? WHERE storeId = ? AND status = 'processing' AND currentStepId NOT IN (${placeholders})`
           ).bind(firstStepId, nowIso(), id, ...validStepIds)
         );
+        // Xóa các quyền bước cũ không còn thuộc quy trình mới (VD: bỏ 'payment' khi chuyển sang Quán nhỏ)
+        stmts.push(
+          env.DB.prepare(
+            `DELETE FROM UserStepPermissions WHERE userId IN (SELECT id FROM Users WHERE storeId = ? AND isSuperAdmin = 0) AND stepId NOT IN (${placeholders})`
+          ).bind(id, ...validStepIds)
+        );
         if (stmts.length) await env.DB.batch(stmts);
         await bumpOrdersVersion(env, 'workflow', 'Super Admin cập nhật quy trình quán', id);
       }
