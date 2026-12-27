@@ -47,6 +47,7 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
 
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [loading, setLoading] = useState(false);
+  const [initialized, setInitialized] = useState(false);
   const [payDay, setPayDay] = useState(5);
   const [payrollNote, setPayrollNote] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
@@ -80,6 +81,7 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
       logs?: AttendanceLog[];
     }>('getAttendanceSummary', { month: m });
     setLoading(false);
+    setInitialized(true);
     if (!res.ok) {
       toast(res.error || 'Không tải được dữ liệu chấm công & lương', 'error');
       return;
@@ -273,6 +275,129 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
     const paidCount = staffSummary.filter((s) => s.payStatus === 'paid').length;
     return { onShift, totalMinutes, totalPayroll, paidCount };
   }, [staffSummary]);
+
+  if (!initialized) {
+    return (
+      <div className="flex min-h-[260px] items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-xs font-semibold text-slate-500">
+        <RefreshCw className="mr-2 h-4 w-4 animate-spin text-amber-600" />
+        Đang tải cấu hình chấm công &amp; lương...
+      </div>
+    );
+  }
+
+  // Khi quán CHƯA cấu hình tọa độ GPS: ẩn toàn bộ thông tin lương/bảng công,
+  // chỉ hiển thị duy nhất bảng chưa cấu hình tọa độ & hướng dẫn thiết lập.
+  if (!gps.enabled) {
+    return (
+      <div className="mx-auto max-w-xl py-4 sm:py-8">
+        <div className="rounded-3xl border border-amber-300 bg-amber-50/80 p-5 sm:p-7 shadow-sm space-y-5">
+          <div className="flex flex-col items-center text-center gap-3">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-200/80 text-amber-900 shadow-inner">
+              <MapPin className="h-8 w-8" />
+            </div>
+            <div className="space-y-1">
+              <span className="inline-flex rounded-full bg-amber-200 px-3 py-0.5 text-[11px] font-bold text-amber-900">
+                Chưa kích hoạt GPS
+              </span>
+              <h2 className="text-lg sm:text-xl font-black text-slate-900">
+                Chưa cấu hình tọa độ quán
+              </h2>
+              <p className="text-xs text-slate-600 leading-relaxed max-w-md mx-auto">
+                Vui lòng thiết lập vị trí tọa độ GPS của quán trước khi sử dụng bảng tính lương và lịch sử chấm công.
+              </p>
+            </div>
+          </div>
+
+          {isManager ? (
+            <>
+              <div className="rounded-2xl bg-white border border-amber-200 p-4 text-xs text-slate-700 space-y-2">
+                <div className="font-extrabold text-amber-950">
+                  Hướng dẫn cấu hình (chỉ làm 1 lần duy nhất):
+                </div>
+                <div><b>Bước 1:</b> Đứng tại quán (nên ở gần quầy thu ngân hoặc chính giữa quán).</div>
+                <div><b>Bước 2:</b> Bấm <b>Lấy tọa độ quán</b> bên dưới và đợi <b>3–5 giây</b> để điện thoại chốt vị trí chuẩn xác nhất.</div>
+                <div><b>Bước 3:</b> Chọn bán kính cho phép rồi bấm <b>Xác nhận &amp; bật GPS</b>.</div>
+              </div>
+
+              {samplingGps && (
+                <div className="rounded-2xl bg-white border border-amber-200 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+                    <span className="inline-flex items-center gap-1.5">
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-600" />
+                      Đang lấy tọa độ chuẩn xác, vui lòng giữ yên máy...
+                    </span>
+                    <span>{sampleProgress}%</span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-amber-100">
+                    <div
+                      className="h-full rounded-full bg-amber-500 transition-all duration-150"
+                      style={{ width: `${sampleProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {sampledCoords && !samplingGps && (
+                <div className="rounded-2xl bg-white border border-emerald-300 p-3.5 text-xs text-emerald-900 text-center space-y-0.5">
+                  <div className="font-extrabold">Đã bắt tọa độ chuẩn xác!</div>
+                  <div>
+                    {sampledCoords.lat.toFixed(6)}, {sampledCoords.lng.toFixed(6)}{' '}
+                    <span className="text-emerald-700">(sai số ±{sampledCoords.accuracy}m)</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-center gap-2 rounded-2xl bg-white border border-slate-200 px-3 py-2 text-xs">
+                  <span className="font-bold text-slate-500">Bán kính cho phép:</span>
+                  {[100, 150, 200].map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setGpsRadius(r)}
+                      className={`h-8 rounded-xl px-3 text-xs font-extrabold transition cursor-pointer ${
+                        gpsRadius === r
+                          ? 'bg-slate-900 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {r}m
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={samplingGps || savingGps}
+                    onClick={handleSampleStoreGps}
+                    className="h-12 inline-flex items-center justify-center gap-2 rounded-2xl bg-white border border-slate-300 px-4 text-xs sm:text-sm font-extrabold text-slate-900 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                  >
+                    <LocateFixed className={`h-4 w-4 text-amber-600 ${samplingGps ? 'animate-pulse' : ''}`} />
+                    {samplingGps ? 'Đang định vị...' : 'Lấy tọa độ quán'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={samplingGps || savingGps || !sampledCoords}
+                    onClick={() => void handleSaveGps(true)}
+                    className="h-12 inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 text-xs sm:text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-45 cursor-pointer shadow-xs"
+                  >
+                    <Save className="h-4 w-4" />
+                    {savingGps ? 'Đang lưu...' : 'Xác nhận & bật GPS'}
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="rounded-2xl bg-white border border-amber-200 p-4 text-center text-xs text-slate-600">
+              Vui lòng báo chủ quán vào mục <b>Chấm công &amp; Lương</b> để thiết lập tọa độ quán.
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
