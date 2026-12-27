@@ -214,35 +214,36 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={toggleTheme}
               aria-label={theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}
               title={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
-              className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white p-1.5 sm:px-2.5 sm:py-1.5 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+              className="flex h-11 w-11 sm:h-9 sm:w-auto items-center justify-center rounded-xl border border-slate-200 bg-white sm:px-3 text-slate-700 hover:bg-slate-50 transition cursor-pointer"
             >
               {theme === 'dark' ? (
-                <Sun className="h-3.5 w-3.5 text-amber-400" />
+                <Sun className="h-5 w-5 sm:h-3.5 sm:w-3.5 text-amber-400" />
               ) : (
-                <Moon className="h-3.5 w-3.5 text-slate-600" />
+                <Moon className="h-5 w-5 sm:h-3.5 sm:w-3.5 text-slate-700" />
               )}
-              <span className="hidden sm:inline ml-1 text-xs font-semibold">
+              <span className="hidden sm:inline ml-1.5 text-xs font-semibold">
                 {theme === 'dark' ? 'Sáng' : 'Tối'}
               </span>
             </button>
             <button
               onClick={onToggleBell}
-              title={bellEnabled ? 'Đang bật chuông báo đơn mới (Smart Polling 5s)' : 'Bấm để bật chuông báo đơn mới'}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2 sm:px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+              aria-label={bellEnabled ? 'Tắt thông báo' : 'Bật thông báo'}
+              title={bellEnabled ? 'Đang bật chuông báo đơn mới' : 'Bấm để bật chuông báo đơn mới'}
+              className={`flex h-11 w-11 sm:h-9 sm:w-auto items-center justify-center sm:gap-1.5 rounded-xl border sm:px-3 text-xs font-bold transition cursor-pointer ${
                 bellEnabled
                   ? 'border-amber-400 bg-amber-50 text-amber-900 shadow-xs'
-                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
               {bellEnabled ? (
-                <Bell className="h-3.5 w-3.5 text-amber-600 animate-pulse" />
+                <Bell className="h-5 w-5 sm:h-3.5 sm:w-3.5 text-amber-600 animate-pulse" />
               ) : (
-                <BellOff className="h-3.5 w-3.5" />
+                <BellOff className="h-5 w-5 sm:h-3.5 sm:w-3.5" />
               )}
               <span className="hidden sm:inline">{bellEnabled ? 'Chuông: BẬT' : 'Chuông: TẮT'}</span>
             </button>
@@ -251,26 +252,10 @@ export const AppShell: React.FC<AppShellProps> = ({
               disabled={syncing}
               aria-label="Đồng bộ dữ liệu"
               title="Đồng bộ dữ liệu"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              className="hidden lg:inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin text-amber-600' : ''}`} />
-              <span className="hidden sm:inline">{syncing ? 'Đang đồng bộ...' : 'Đồng bộ'}</span>
-            </button>
-            <button
-              onClick={onOpenGuestMenu}
-              aria-label="Mở giao diện Khách QR"
-              title="Mở giao diện Khách QR"
-              className="lg:hidden inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] font-bold text-amber-800 cursor-pointer"
-            >
-              <QrCode className="h-3.5 w-3.5" />
-            </button>
-            <button
-              onClick={onLogout}
-              aria-label="Đăng xuất"
-              className="lg:hidden rounded-xl border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
-              title="Đăng xuất"
-            >
-              <LogOut className="h-3.5 w-3.5" />
+              <span>{syncing ? 'Đang đồng bộ...' : 'Đồng bộ'}</span>
             </button>
           </div>
         </header>
@@ -338,10 +323,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-extrabold text-slate-900">Mục khác</h3>
                   <button
+                    aria-label="Đóng menu"
                     onClick={() => setMoreOpen(false)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-5 w-5" />
                   </button>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -366,6 +352,38 @@ export const AppShell: React.FC<AppShellProps> = ({
                       </button>
                     );
                   })}
+                </div>
+                <div className="grid grid-cols-3 gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onRefresh();
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-bold text-slate-700 cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin text-amber-600' : ''}`} />
+                    Đồng bộ
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onOpenGuestMenu();
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 py-2.5 text-xs font-bold text-amber-800 cursor-pointer"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    Menu QR
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onLogout();
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Đăng xuất
+                  </button>
                 </div>
               </motion.div>
             </motion.div>

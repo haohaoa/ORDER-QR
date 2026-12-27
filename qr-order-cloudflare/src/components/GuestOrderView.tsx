@@ -12,7 +12,6 @@ import {
   RefreshCw,
   Search,
   ShoppingCart,
-  Sparkles,
   Sun,
   Trash2,
   UtensilsCrossed,
@@ -535,34 +534,37 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
   return (
     <div className="min-h-screen bg-slate-50 pb-[calc(76px+env(safe-area-inset-bottom))]">
 
-      {/* Sticky Top Header — chừa vùng tai thỏ/Dynamic Island iPhone */}
+      {/* Sticky Top Header — chuẩn 44px touch targets, chừa vùng tai thỏ/Dynamic Island iPhone */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <BrandLogo className="h-8 w-8 rounded-lg shadow-xs" />
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandLogo className="h-9 w-9 rounded-xl shadow-xs" />
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-extrabold text-slate-900 leading-tight">
+              <h1 className="truncate text-[17px] font-extrabold text-slate-900 leading-tight">
                 {settings?.storeName || (loading ? 'Đang tải quán...' : 'OrderQR')}
               </h1>
-              <p className="truncate text-[11px] text-slate-500 leading-tight">
+              <p className="truncate text-xs text-slate-500 leading-tight">
                 {displayTableName}
                 {currentTable?.area ? ` • ${currentTable.area}` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => {
                 setOrdersOpen(true);
                 void loadTableOrdersOnly(selectedTableCode);
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              aria-label="Đơn đã đặt"
               title="Đơn đã đặt"
+              className="relative flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition cursor-pointer"
             >
-              <Clock className="h-3.5 w-3.5 text-amber-600" />
+              <Clock className="h-5 w-5" />
               {tableOrders.length > 0 && (
-                <span className="font-bold text-amber-700 text-[11px]">{tableOrders.length}</span>
+                <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-amber-400 px-1 text-[10px] font-extrabold text-slate-950 ring-2 ring-white">
+                  {tableOrders.length}
+                </span>
               )}
             </button>
 
@@ -570,72 +572,71 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
               onClick={toggleTheme}
               aria-label={theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}
               title={theme === 'dark' ? 'Chuyển giao diện Sáng' : 'Chuyển giao diện Tối'}
-              className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition cursor-pointer"
             >
               {theme === 'dark' ? (
-                <Sun className="h-3.5 w-3.5 text-amber-400" />
+                <Sun className="h-5 w-5 text-amber-400" />
               ) : (
-                <Moon className="h-3.5 w-3.5 text-slate-600" />
+                <Moon className="h-5 w-5" />
               )}
             </button>
 
             <button
               onClick={onOpenStaffLogin}
-              className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              aria-label="Đăng nhập nhân viên"
               title="Đăng nhập nhân viên"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition cursor-pointer"
             >
-              <LogIn className="h-3.5 w-3.5" />
+              <LogIn className="h-5 w-5" />
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-2.5 sm:px-4 pt-2 sm:pt-3">
-        {/* Compact Table Strip — không chiếm hết màn hình điện thoại */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900 px-3 py-2 text-white shadow-xs">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-            <select
-              value={selectedTableCode}
-              onChange={(e) => {
-                setSelectedTableCode(e.target.value);
-                setTableOrders([]);
-              }}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-bold text-white focus:border-amber-400 focus:outline-none max-w-[155px]"
-            >
-              <option value="">Mang đi</option>
-              {tables.map((t) => (
-                <option key={t.id} value={String(t.code ?? '')}>
-                  {formatTableLabel(t.name)} ({String(t.area ?? '')})
-                </option>
-              ))}
-            </select>
-          </div>
+      <main className="mx-auto max-w-5xl px-4 pt-2.5 sm:pt-3">
+        {/* Table & Quick Actions Strip (sáng sạch, nút 44px dễ chạm) */}
+        <div className="flex items-center gap-2">
+          <select
+            aria-label="Chọn bàn"
+            value={selectedTableCode}
+            onChange={(e) => {
+              setSelectedTableCode(e.target.value);
+              setTableOrders([]);
+            }}
+            className="min-w-0 flex-1 h-11 rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-bold text-slate-900 focus:border-amber-500 focus:outline-none"
+          >
+            <option value="">Mang đi</option>
+            {tables.map((t) => (
+              <option key={t.id} value={String(t.code ?? '')}>
+                {formatTableLabel(t.name)} ({String(t.area ?? '')})
+              </option>
+            ))}
+          </select>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              onClick={() => void handleCallStaff('support')}
-              disabled={supportCooldown > 0}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-white transition cursor-pointer ${
-                supportCooldown > 0 ? 'bg-white/5 text-white/60 cursor-not-allowed' : 'bg-white/10 hover:bg-white/20'
-              }`}
-            >
-              <BellRing className="h-3 w-3 text-amber-300" />
-              {supportCooldown > 0 ? `Gọi NV (${supportCooldown}s)` : 'Gọi NV'}
-            </button>
-            <button
-              onClick={() => void handleCallStaff('bill')}
-              disabled={billCooldown > 0}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                billCooldown > 0
-                  ? 'bg-emerald-500/10 border-emerald-400/20 text-emerald-200/60 cursor-not-allowed'
-                  : 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/30 text-emerald-200'
-              }`}
-            >
-              <CheckCircle2 className="h-3 w-3" />
-              {billCooldown > 0 ? `Tính tiền (${billCooldown}s)` : 'Tính tiền'}
-            </button>
-          </div>
+          <button
+            onClick={() => void handleCallStaff('support')}
+            disabled={supportCooldown > 0}
+            className={`shrink-0 h-11 inline-flex items-center gap-1.5 rounded-xl border px-3 text-[13px] font-semibold transition cursor-pointer ${
+              supportCooldown > 0
+                ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                : 'border-slate-200 bg-white text-slate-900 hover:bg-slate-50'
+            }`}
+          >
+            <BellRing className="h-4 w-4 text-amber-600" />
+            {supportCooldown > 0 ? `${supportCooldown}s` : 'Gọi NV'}
+          </button>
+
+          <button
+            onClick={() => void handleCallStaff('bill')}
+            disabled={billCooldown > 0}
+            className={`shrink-0 h-11 inline-flex items-center gap-1.5 rounded-xl px-3.5 text-[13px] font-bold text-white transition cursor-pointer ${
+              billCooldown > 0
+                ? 'bg-emerald-700/50 cursor-not-allowed'
+                : 'bg-emerald-700 hover:bg-emerald-800'
+            }`}
+          >
+            {billCooldown > 0 ? `${billCooldown}s` : 'Tính tiền'}
+          </button>
         </div>
 
         {/* Pinned store announcement */}
@@ -648,27 +649,22 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
           </div>
         )}
 
-        {/* Search + Categories (gọn trên 1 vùng) */}
-        <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+        {/* Search + Wrapped Category Pills (không còn thanh cuộn ngang!) */}
+        <div className="mt-2.5 flex flex-col gap-2.5">
           <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
+              aria-label="Tìm món"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm món ăn, đồ uống..."
-              className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs sm:text-sm text-slate-900 shadow-xs focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
+              placeholder="Tìm món ăn, đồ uống…"
+              className="w-full h-11 rounded-xl border border-slate-200 bg-white pl-10 pr-4 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
             />
           </div>
 
-          {loading ? (
-            <div className="flex gap-2 overflow-hidden">
-              {[1, 2, 3, 4].map((n) => (
-                <div key={n} className="shimmer-box h-9 w-20 shrink-0 rounded-xl" />
-              ))}
-            </div>
-          ) : (
-            <div className="flex gap-2 overflow-x-auto pb-1 thin-scroll">
+          {!loading && (
+            <div className="flex flex-wrap gap-2">
               {categories.map((cat) => {
                 const count =
                   cat === 'Tất cả'
@@ -678,12 +674,13 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                   <button
                     key={cat}
                     onClick={() => setCategory(cat)}
-                    className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${category === cat
-                      ? 'bg-slate-900 text-white shadow-sm'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                      }`}
+                    className={`h-9 rounded-full px-3.5 text-[13px] font-semibold transition cursor-pointer ${
+                      category === cat
+                        ? 'bg-slate-900 text-white font-bold shadow-xs'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                    }`}
                   >
-                    {cat} <span className="opacity-70">({count})</span>
+                    {cat} <span className="opacity-70">{count}</span>
                   </button>
                 );
               })}
@@ -759,38 +756,46 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                           <p className="mt-0.5 line-clamp-1 sm:line-clamp-2 flex-1 text-[10px] sm:text-xs text-slate-500">
                             {item.description}
                           </p>
-                          <div className="mt-2 sm:mt-3 flex items-center justify-between gap-1">
-                            <span className="text-[13px] sm:text-base font-extrabold text-amber-700">
-                              {formatVnd(item.price)}
-                            </span>
-
+                          <div className="mt-2.5">
                             {qtyInCart > 0 && !(item.options?.length) ? (
-                              <div className="flex items-center gap-0.5 sm:gap-1">
-                                <button
-                                  onClick={() => updateCartQtyByItem(item.id, -1)}
-                                  className="flex h-6 w-6 sm:h-8 sm:w-8 items-center justify-center rounded-md sm:rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer"
-                                >
-                                  <Minus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-                                </button>
-                                <span className="w-5 text-center text-xs sm:text-sm font-extrabold text-slate-900">
-                                  {qtyInCart}
+                              <div className="space-y-1.5">
+                                <span className="block text-[15px] font-extrabold text-amber-700">
+                                  {formatVnd(item.price)}
                                 </span>
-                                <button
-                                  onClick={(e) => quickAdd(item, e)}
-                                  className="flex h-6 w-6 sm:h-8 sm:w-8 items-center justify-center rounded-md sm:rounded-lg bg-slate-900 text-white hover:bg-amber-600 cursor-pointer"
-                                >
-                                  <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-                                </button>
+                                <div className="flex h-11 items-center justify-between rounded-full border-2 border-amber-500 px-1">
+                                  <button
+                                    aria-label={`Bớt ${item.name}`}
+                                    onClick={() => updateCartQtyByItem(item.id, -1)}
+                                    className="flex h-9 w-10 items-center justify-center rounded-full text-slate-900 hover:bg-amber-50 cursor-pointer"
+                                  >
+                                    <Minus className="h-5 w-5" />
+                                  </button>
+                                  <span className="text-[15px] font-extrabold text-slate-900">
+                                    {qtyInCart}
+                                  </span>
+                                  <button
+                                    aria-label={`Thêm ${item.name}`}
+                                    onClick={(e) => quickAdd(item, e)}
+                                    className="flex h-9 w-10 items-center justify-center rounded-full text-slate-900 hover:bg-amber-50 cursor-pointer"
+                                  >
+                                    <Plus className="h-5 w-5" />
+                                  </button>
+                                </div>
                               </div>
                             ) : (
-                              <button
-                                disabled={!item.available}
-                                onClick={(e) => quickAdd(item, e)}
-                                className="inline-flex items-center gap-0.5 rounded-lg sm:rounded-xl bg-slate-900 px-2 py-1 sm:px-3.5 sm:py-2 text-[10px] sm:text-xs font-bold text-white transition hover:bg-amber-600 disabled:bg-slate-200 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed"
-                              >
-                                <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-                                {item.options?.length ? 'Chọn' : 'Thêm'}
-                              </button>
+                              <div className="flex h-11 items-center justify-between gap-2">
+                                <span className="text-[15px] font-extrabold text-amber-700">
+                                  {formatVnd(item.price)}
+                                </span>
+                                <button
+                                  disabled={!item.available}
+                                  aria-label={`Thêm ${item.name}`}
+                                  onClick={(e) => quickAdd(item, e)}
+                                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white transition hover:bg-amber-500 hover:text-slate-950 disabled:bg-slate-200 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed shadow-xs"
+                                >
+                                  <Plus className="h-6 w-6" />
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -819,7 +824,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                 key={`price-${cartTotal}`}
                 initial={{ opacity: 0, y: 6, scale: 0.9 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                className="pointer-events-none rounded-full bg-slate-900/95 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-400 shadow-lg border border-amber-400/20"
+                className="pointer-events-none rounded-full bg-slate-900 px-2.5 py-1 text-[12px] font-extrabold text-amber-400 shadow-lg border border-amber-400"
               >
                 {formatVnd(cartTotal)}
               </motion.span>
@@ -831,24 +836,16 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
               animate={cartPulse > 0 ? { scale: [1, 1.24, 0.92, 1.06, 1] } : { scale: 1 }}
               transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
               onClick={() => setCartOpen(true)}
-              aria-label={cartCount > 0 ? `Giỏ hàng (${cartCount} món)` : 'Giỏ hàng trống'}
+              aria-label={cartCount > 0 ? `Mở giỏ hàng (${cartCount} món)` : 'Giỏ hàng trống'}
               title={cartCount > 0 ? `Xem giỏ hàng (${cartCount} món)` : 'Giỏ hàng trống'}
-              className={`relative flex h-14 w-14 sm:h-[60px] sm:w-[60px] items-center justify-center rounded-full shadow-[0_10px_30px_rgba(15,23,42,0.28)] transition-colors duration-200 cursor-pointer active:scale-95 ${
-                cartCount > 0
-                  ? 'bg-slate-900 text-amber-400 ring-2 ring-amber-400/50 hover:bg-slate-800'
-                  : 'bg-white text-slate-800 border border-slate-200/90 hover:bg-slate-50'
-              }`}
+              className="relative flex h-[60px] w-[60px] items-center justify-center rounded-full bg-amber-400 text-slate-950 shadow-[0_8px_24px_rgba(2,6,23,0.35)] hover:bg-amber-300 transition-colors duration-200 cursor-pointer active:scale-95"
             >
-              <ShoppingCart className="h-6 w-6 sm:h-6 sm:w-6" />
-              <span
-                className={`absolute -right-1 -top-1 flex h-6 min-w-[24px] items-center justify-center rounded-full px-1.5 text-[11px] font-extrabold shadow-md transition-colors ${
-                  cartCount > 0
-                    ? 'bg-amber-400 text-slate-950 ring-2 ring-white'
-                    : 'bg-slate-200 text-slate-600 ring-2 ring-white'
-                }`}
-              >
-                {cartCount}
-              </span>
+              <ShoppingCart className="h-[26px] w-[26px]" />
+              {cartCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-rose-600 px-1.5 text-[12px] font-extrabold text-white shadow-md ring-2 ring-white">
+                  {cartCount}
+                </span>
+              )}
             </motion.button>
           </motion.div>
         )}
