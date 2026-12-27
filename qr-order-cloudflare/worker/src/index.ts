@@ -368,7 +368,7 @@ async function ensureDefaultAdmin(env: Env): Promise<void> {
  * HYDRATION HELPERS (USERS / MENU / WORKFLOWS / ORDERS)
  * ============================================================ */
 
-const DEFAULT_STORE_FEATURES = ['tables', 'orders', 'menu', 'accounts', 'notifications', 'backup', 'audit'];
+const DEFAULT_STORE_FEATURES = ['tables', 'orders', 'menu', 'accounts', 'payroll', 'notifications', 'backup', 'audit'];
 
 function parseStoreFeatures(raw: unknown): string[] {
   if (!raw) return [...DEFAULT_STORE_FEATURES];

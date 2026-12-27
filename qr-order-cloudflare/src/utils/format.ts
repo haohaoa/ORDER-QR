@@ -255,6 +255,7 @@ export const STORE_FEATURE_OPTIONS = [
   { id: 'orders', label: 'Đơn hàng & Bếp' },
   { id: 'menu', label: 'Thực đơn' },
   { id: 'accounts', label: 'Tài khoản quán' },
+  { id: 'payroll', label: 'Chấm công & Lương' },
   { id: 'notifications', label: 'Thông báo điện thoại' },
   { id: 'backup', label: 'Sao lưu Excel' },
   { id: 'audit', label: 'Nhật ký hoạt động' },

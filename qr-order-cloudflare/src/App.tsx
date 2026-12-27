@@ -104,6 +104,7 @@ function getTabFromUrl(urlStr?: string): AppTab | null {
       'documents',
       'audit',
       'accounts',
+      'payroll',
       'notifications',
       'stores',
       'quota',

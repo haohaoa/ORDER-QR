@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
+  Banknote,
   Bell,
   BellOff,
   ClipboardList,
@@ -50,7 +51,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'documents', label: 'Tài liệu & Hồ sơ', icon: FileText, requireAdminOrManager: true },
   { id: 'audit', label: 'Nhật ký hệ thống', icon: History, requireAdminOrManager: true },
   { id: 'accounts', label: 'Tài khoản & Quyền', icon: Shield, requireAccountAdmin: true },
-  { id: 'payroll', label: 'Chấm công & Lương', icon: Activity, requireAccountAdmin: true },
+  { id: 'payroll', label: 'Chấm công & Lương', icon: Banknote, requireAdminOrManager: true },
   { id: 'notifications', label: 'Thông báo điện thoại', icon: Bell },
   { id: 'stores', label: 'Quản lý Quán', icon: Store, requireSuperAdmin: true },
   { id: 'quota', label: 'Hạn mức', icon: Activity, requireGeneral: true },
