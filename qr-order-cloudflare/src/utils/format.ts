@@ -261,9 +261,8 @@ export const STORE_FEATURE_OPTIONS = [
 ] as const;
 
 export const STORE_WORKFLOW_PRESETS = [
-  { id: 'lean', label: 'Quán nhỏ (Gọn)', desc: 'Bếp / Pha chế → Thanh toán' },
-  { id: 'standard', label: 'Chuẩn (Khuyên dùng)', desc: 'Xác nhận đơn → Bếp / Pha chế → Thanh toán' },
-  { id: 'full', label: 'Đầy đủ', desc: 'Xác nhận → Bếp → Phục vụ → Thanh toán' },
+  { id: 'lean', label: 'Quán nhỏ', desc: 'Chỉ Bếp / Pha chế' },
+  { id: 'standard', label: 'Chuẩn', badge: 'Khuyên dùng', desc: 'Xác nhận → Bếp → Thanh toán' },
 ] as const;
 
 export function getStoreWorkflowLabel(preset?: string): string {

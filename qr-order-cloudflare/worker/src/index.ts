@@ -302,7 +302,6 @@ function getPresetSteps(preset: string): { id: string; name: string; order: numb
   if (preset === 'lean') {
     return [
       { id: 'kitchen', name: 'Bếp / Pha chế', order: 1, sla: 15 },
-      { id: 'payment', name: 'Thanh toán', order: 2, sla: 10 },
     ];
   }
   if (preset === 'full') {

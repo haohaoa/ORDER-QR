@@ -516,6 +516,54 @@ const MainApp: React.FC = () => {
     setLastSyncedAt(new Date().toISOString());
   }, []);
 
+  const upsertTableLocal = useCallback((table: TableItem, tempId?: string) => {
+    setTables((prev) => {
+      const cleaned = tempId ? prev.filter((t) => t.id !== tempId) : prev;
+      const idx = cleaned.findIndex((t) => t.id === table.id);
+      if (idx >= 0) {
+        const next = [...cleaned];
+        next[idx] = { ...next[idx], ...table };
+        return next;
+      }
+      return [...cleaned, table];
+    });
+    setLastSyncedAt(new Date().toISOString());
+  }, []);
+
+  const removeTableLocal = useCallback((tableId: string) => {
+    setTables((prev) => prev.filter((t) => t.id !== tableId));
+    setLastSyncedAt(new Date().toISOString());
+  }, []);
+
+  const upsertMenuLocal = useCallback((item: MenuItem, tempId?: string) => {
+    setMenu((prev) => {
+      const cleaned = tempId ? prev.filter((m) => m.id !== tempId) : prev;
+      const idx = cleaned.findIndex((m) => m.id === item.id);
+      if (idx >= 0) {
+        const next = [...cleaned];
+        next[idx] = { ...next[idx], ...item };
+        return next;
+      }
+      return [...cleaned, item];
+    });
+    setLastSyncedAt(new Date().toISOString());
+  }, []);
+
+  const removeMenuLocal = useCallback((itemId: string) => {
+    setMenu((prev) => prev.filter((m) => m.id !== itemId));
+    setLastSyncedAt(new Date().toISOString());
+  }, []);
+
+  const replaceMenuLocal = useCallback((items: MenuItem[]) => {
+    setMenu(items);
+    setLastSyncedAt(new Date().toISOString());
+  }, []);
+
+  const replaceCategoriesLocal = useCallback((cats: MenuCategory[]) => {
+    setCategories(cats);
+    setLastSyncedAt(new Date().toISOString());
+  }, []);
+
   const patchOrdersManyLocal = useCallback((updater: (prev: Order[]) => Order[]) => {
     setOrders((prev) => updater(prev));
     setLastSyncedAt(new Date().toISOString());
@@ -719,7 +767,18 @@ const MainApp: React.FC = () => {
               onOrdersBulkUpdate={patchOrdersManyLocal}
             />
           )}
-          {activeTab === 'menu' && <MenuTab user={user} categories={categories} menu={menu} onRefresh={() => loadTab('menu')} />}
+          {activeTab === 'menu' && (
+            <MenuTab
+              user={user}
+              categories={categories}
+              menu={menu}
+              onRefresh={() => loadTab('menu')}
+              onMenuUpsert={upsertMenuLocal}
+              onMenuRemoved={removeMenuLocal}
+              onMenuReplaced={replaceMenuLocal}
+              onCategoriesReplaced={replaceCategoriesLocal}
+            />
+          )}
           {activeTab === 'tables' && (
             <TablesTab
               user={user}
@@ -733,6 +792,8 @@ const MainApp: React.FC = () => {
               onOrderUpdated={patchOrderLocal}
               onOrdersBulkUpdate={patchOrdersManyLocal}
               onTablePatched={patchTableLocal}
+              onTableUpsert={upsertTableLocal}
+              onTableRemoved={removeTableLocal}
             />
           )}
           {activeTab === 'workflows' && (

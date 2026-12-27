@@ -11,9 +11,22 @@ interface MenuTabProps {
   categories: MenuCategory[];
   menu: MenuItem[];
   onRefresh: () => void;
+  onMenuUpsert?: (item: MenuItem, tempId?: string) => void;
+  onMenuRemoved?: (itemId: string) => void;
+  onMenuReplaced?: (items: MenuItem[]) => void;
+  onCategoriesReplaced?: (cats: MenuCategory[]) => void;
 }
 
-export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefresh }) => {
+export const MenuTab: React.FC<MenuTabProps> = ({
+  user,
+  categories,
+  menu,
+  onRefresh,
+  onMenuUpsert,
+  onMenuRemoved,
+  onMenuReplaced,
+  onCategoriesReplaced,
+}) => {
   const { confirm, toast } = useDialog();
   const canManage = user.permissions.manageGeneral;
 
@@ -234,22 +247,23 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
       toast('Nhập tên loại thực đơn trước khi tạo.', 'warning');
       return;
     }
-    const res = await apiRequest('saveMenuCategory', { name });
+    const res = await apiRequest<{ categories?: MenuCategory[] }>('saveMenuCategory', { name });
     if (!res.ok) {
       toast(res.error || 'Không tạo được loại thực đơn', 'error');
       return;
     }
+    if (res.categories && onCategoriesReplaced) onCategoriesReplaced(res.categories);
     toast(`Đã tạo loại "${name}"!`, 'success');
     if (editing) setEditing({ ...editing, category: name });
     setQuickCatName('');
     setShowQuickCat(false);
-    onRefresh();
+    if (!res.categories) onRefresh();
   };
 
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!catName.trim()) return;
-    const res = await apiRequest('saveMenuCategory', {
+    const res = await apiRequest<{ categories?: MenuCategory[] }>('saveMenuCategory', {
       id: editingCatId || undefined,
       name: catName.trim(),
       description: catDesc.trim(),
@@ -258,11 +272,12 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
       toast(res.error || 'Không thể lưu loại', 'error');
       return;
     }
+    if (res.categories && onCategoriesReplaced) onCategoriesReplaced(res.categories);
     toast(editingCatId ? 'Đã cập nhật loại thực đơn!' : 'Đã thêm loại thực đơn mới!', 'success');
     setCatName('');
     setCatDesc('');
     setEditingCatId(null);
-    onRefresh();
+    if (!res.categories) onRefresh();
   };
 
   const handleDeleteCategory = async (cat: MenuCategory) => {
@@ -275,10 +290,13 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
       { danger: true }
     );
     if (!ok) return;
-    const res = await apiRequest('deleteMenuCategory', { id: cat.id });
+    const res = await apiRequest<{ categories?: MenuCategory[] }>('deleteMenuCategory', { id: cat.id });
     if (res.ok) {
+      if (res.categories && onCategoriesReplaced) onCategoriesReplaced(res.categories);
       toast('Đã xóa loại thực đơn', 'success');
-      onRefresh();
+      if (!res.categories) onRefresh();
+    } else {
+      toast(res.error || 'Không thể xóa loại', 'error');
     }
   };
 
@@ -331,31 +349,63 @@ export const MenuTab: React.FC<MenuTabProps> = ({ user, categories, menu, onRefr
       featured: editing.featured ?? false,
       options: cleanOptions,
     };
-    const res = await apiRequest('saveMenuItem', payload);
+    const isNew = !payload.id;
+    const tempId = payload.id || `temp_m_${Date.now()}`;
+    const optimistic: MenuItem = {
+      id: tempId,
+      name: payload.name,
+      category: payload.category,
+      price: payload.price,
+      description: payload.description,
+      imageUrl: payload.imageUrl,
+      images: payload.images,
+      available: payload.available,
+      featured: payload.featured,
+      options: payload.options,
+      updatedAt: new Date().toISOString(),
+    };
+    // Hiển thị tức thì trên giao diện (0ms), sau đó thay bằng dữ liệu thật từ server
+    if (onMenuUpsert) onMenuUpsert(optimistic);
+    setEditing(null);
+
+    const res = await apiRequest<{ menu?: MenuItem[] }>('saveMenuItem', payload);
     if (!res.ok) {
+      if (isNew && onMenuRemoved) onMenuRemoved(tempId);
       toast(res.error || 'Không thể lưu món', 'error');
+      void onRefresh();
       return;
     }
+    if (res.menu && onMenuReplaced) {
+      onMenuReplaced(res.menu);
+    } else {
+      void onRefresh();
+    }
     toast('Đã lưu món ăn thành công!', 'success');
-    setEditing(null);
-    onRefresh();
   };
 
   const toggleAvailable = async (item: MenuItem) => {
-    const res = await apiRequest('saveMenuItem', { ...item, available: !item.available });
+    const nextItem = { ...item, available: !item.available };
+    if (onMenuUpsert) onMenuUpsert(nextItem);
+    const res = await apiRequest<{ menu?: MenuItem[] }>('saveMenuItem', nextItem);
     if (res.ok) {
+      if (res.menu && onMenuReplaced) onMenuReplaced(res.menu);
       toast(`Đã cập nhật trạng thái "${item.name}"`, 'success');
-      onRefresh();
-    } else toast(res.error || 'Không có quyền', 'error');
+    } else {
+      if (onMenuUpsert) onMenuUpsert(item);
+      toast(res.error || 'Không có quyền', 'error');
+    }
   };
 
   const handleDeleteDish = async (item: MenuItem) => {
     const ok = await confirm('Xóa món ăn', `Xóa "${item.name}" khỏi thực đơn?`, { danger: true });
     if (!ok) return;
+    if (onMenuRemoved) onMenuRemoved(item.id);
     const res = await apiRequest('deleteMenuItem', { id: item.id });
     if (res.ok) {
       toast('Đã xóa món', 'success');
-      onRefresh();
+    } else {
+      toast(res.error || 'Không thể xóa món', 'error');
+      void onRefresh();
     }
   };
 

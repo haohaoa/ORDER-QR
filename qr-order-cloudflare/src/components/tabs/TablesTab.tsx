@@ -38,6 +38,8 @@ interface TablesTabProps {
   onOrderUpdated?: (order: Order) => void;
   onOrdersBulkUpdate?: (updater: (prev: Order[]) => Order[]) => void;
   onTablePatched?: (tableId: string, patch: Partial<TableItem>) => void;
+  onTableUpsert?: (table: TableItem, tempId?: string) => void;
+  onTableRemoved?: (tableId: string) => void;
 }
 
 type ModalView = 'detail' | 'invoice' | 'method' | 'vietqr';
@@ -54,6 +56,8 @@ export const TablesTab: React.FC<TablesTabProps> = ({
   onOrderUpdated,
   onOrdersBulkUpdate,
   onTablePatched,
+  onTableUpsert,
+  onTableRemoved,
 }) => {
   const { confirm, toast } = useDialog();
   const activeSteps = useMemo(() => getActiveWorkflowSteps(workflows), [workflows]);
@@ -394,24 +398,47 @@ export const TablesTab: React.FC<TablesTabProps> = ({
   const saveTable = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing?.code || !editing?.name) return;
-    const res = await apiRequest('saveTable', editing);
+    const draft = { ...editing };
+    const isNew = !draft.id;
+    const tempId = draft.id || `temp_tbl_${Date.now()}`;
+    const optimistic: TableItem = {
+      id: tempId,
+      code: String(draft.code).trim().toUpperCase(),
+      name: String(draft.name).trim(),
+      area: String(draft.area || 'Tầng 1'),
+      capacity: Number(draft.capacity || 4),
+      status: (draft.status as TableItem['status']) || 'available',
+      activeOrderId: draft.activeOrderId || '',
+      updatedAt: new Date().toISOString(),
+    };
+    // Hiển thị tức thì trên giao diện (0ms), sau đó đồng bộ lại dữ liệu thật từ server
+    if (onTableUpsert) onTableUpsert(optimistic);
+    setEditing(null);
+
+    const res = await apiRequest<{ table?: TableItem }>('saveTable', draft);
     if (!res.ok) {
+      if (isNew && onTableRemoved) onTableRemoved(tempId);
       toast(res.error || 'Không thể lưu bàn', 'error');
+      void onRefresh();
       return;
     }
+    if (res.table && onTableUpsert) {
+      onTableUpsert(res.table, isNew ? tempId : undefined);
+    }
     toast('Đã lưu thông tin bàn!', 'success');
-    setEditing(null);
-    onRefresh();
   };
 
   const deleteTable = async (t: TableItem, e: React.MouseEvent) => {
     e.stopPropagation();
     const ok = await confirm('Xóa bàn', `Xóa ${formatTableTitle(t.name)} (${t.code})?`, { danger: true });
     if (!ok) return;
+    if (onTableRemoved) onTableRemoved(t.id);
     const res = await apiRequest('deleteTable', { id: t.id });
     if (res.ok) {
       toast('Đã xóa bàn', 'success');
-      onRefresh();
+    } else {
+      toast(res.error || 'Không thể xóa bàn', 'error');
+      void onRefresh();
     }
   };
 
@@ -1111,8 +1138,8 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                               className="inline-flex items-center gap-1 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700 cursor-pointer shadow-xs"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              {nextStepObj ? `Bếp xác nhận → ${nextStepObj.name}` : 'Bếp hoàn tất → Thu ngân'}
-                              <ArrowRight className="h-3.5 w-3.5" />
+                              {nextStepObj ? `Bếp xác nhận → ${nextStepObj.name}` : 'Bếp hoàn tất'}
+                              {nextStepObj && <ArrowRight className="h-3.5 w-3.5" />}
                             </button>
                           </div>
                         )}
