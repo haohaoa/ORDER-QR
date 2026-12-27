@@ -6,6 +6,13 @@ export interface UserPermissions {
   adminAccounts: boolean;
 }
 
+export interface StoreGpsSettings {
+  enabled: boolean;
+  lat: number;
+  lng: number;
+  radius: number;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -20,6 +27,8 @@ export interface User {
   isOnShift?: boolean;
   hourlyRate?: number;
   lastCheckInAt?: string;
+  outOfRangeSince?: string;
+  storeGps?: StoreGpsSettings;
   permissions: UserPermissions;
   createdAt: string;
   updatedAt: string;

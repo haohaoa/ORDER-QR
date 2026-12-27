@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
+  AlertTriangle,
   Bell,
   BellOff,
   ClipboardList,
@@ -10,7 +11,9 @@ import {
   GitBranch,
   History,
   LayoutDashboard,
+  LocateFixed,
   LogOut,
+  MapPin,
   Moon,
   MoreHorizontal,
   QrCode,
@@ -87,15 +90,130 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
   const [shiftBusy, setShiftBusy] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState<'idle' | 'checking' | 'ok' | 'denied' | 'unsupported'>('idle');
+  const [gpsError, setGpsError] = useState('');
+  const [outOfRangeInfo, setOutOfRangeInfo] = useState<{
+    distance: number;
+    radius: number;
+    minutesOut: number;
+  } | null>(null);
   const { theme, toggleTheme } = useTheme();
   const { confirm, toast } = useDialog();
   const mainRef = useRef<HTMLElement | null>(null);
 
   const isStaffOnly = !user.isSuperAdmin && !user.permissions.manageGeneral && !user.permissions.adminAccounts;
+  const storeGps = user.storeGps;
+  const gpsEnabled = Boolean(storeGps?.enabled);
+
+  const getCurrentCoords = (): Promise<{ ok: true; lat: number; lng: number; accuracy: number } | { ok: false; denied: boolean; message: string }> =>
+    new Promise((resolve) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        resolve({ ok: false, denied: false, message: 'Thiết bị hoặc trình duyệt không hỗ trợ định vị GPS.' });
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          resolve({
+            ok: true,
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: Math.round(pos.coords.accuracy || 0),
+          });
+        },
+        (err) => {
+          const denied = err.code === err.PERMISSION_DENIED;
+          resolve({
+            ok: false,
+            denied,
+            message: denied
+              ? 'Bạn chưa bật quyền Vị trí (GPS). Hãy cấp quyền vị trí trong cài đặt trình duyệt để tiếp tục.'
+              : 'Không lấy được tín hiệu GPS. Vui lòng bật Định vị trên điện thoại và thử lại.',
+          });
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 10000 }
+      );
+    });
+
+  const checkShiftLocation = async () => {
+    if (!isStaffOnly || !user.isOnShift || !gpsEnabled) return;
+    const loc = await getCurrentCoords();
+    if (!loc.ok) {
+      setGpsStatus(loc.denied ? 'denied' : 'unsupported');
+      setGpsError(loc.message);
+      return;
+    }
+    setGpsStatus('ok');
+    setGpsError('');
+    const res = await apiRequest<{
+      inRange?: boolean;
+      distance?: number;
+      radius?: number;
+      minutesOut?: number;
+      autoCheckedOut?: boolean;
+      user?: User;
+    }>('reportShiftLocation', { lat: loc.lat, lng: loc.lng });
+    if (!res.ok) return;
+    if (res.autoCheckedOut) {
+      setOutOfRangeInfo(null);
+      if (res.user && onUserUpdated) onUserUpdated(res.user);
+      toast('Hệ thống đã tự động tan ca do bạn rời khỏi vị trí quán quá 15 phút!', 'warning');
+      return;
+    }
+    if (res.inRange === false) {
+      setOutOfRangeInfo({
+        distance: res.distance || 0,
+        radius: res.radius || storeGps?.radius || 150,
+        minutesOut: res.minutesOut || 0,
+      });
+    } else {
+      setOutOfRangeInfo(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!isStaffOnly || !user.isOnShift || !gpsEnabled) {
+      setOutOfRangeInfo(null);
+      if (!gpsEnabled) {
+        setGpsStatus('idle');
+        setGpsError('');
+      }
+      return;
+    }
+    void checkShiftLocation();
+    const id = window.setInterval(() => {
+      void checkShiftLocation();
+    }, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        void checkShiftLocation();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStaffOnly, user.isOnShift, gpsEnabled, user.id]);
 
   const handleCheckIn = async () => {
     setShiftBusy(true);
-    const res = await apiRequest<{ user?: User }>('checkInShift', {});
+    let coords: { lat?: number; lng?: number } = {};
+    if (gpsEnabled && isStaffOnly) {
+      setGpsStatus('checking');
+      const loc = await getCurrentCoords();
+      if (!loc.ok) {
+        setGpsStatus(loc.denied ? 'denied' : 'unsupported');
+        setGpsError(loc.message);
+        setShiftBusy(false);
+        toast(loc.message, 'error');
+        return;
+      }
+      setGpsStatus('ok');
+      setGpsError('');
+      coords = { lat: loc.lat, lng: loc.lng };
+    }
+    const res = await apiRequest<{ user?: User }>('checkInShift', coords);
     setShiftBusy(false);
     if (!res.ok) {
       toast(res.error || 'Không thể check-in ca làm', 'error');
@@ -172,8 +290,146 @@ export const AppShell: React.FC<AppShellProps> = ({
   const overflowItems = hasOverflow ? visibleItems.slice(4) : [];
   const isOverflowActive = overflowItems.some((i) => i.id === activeTab);
 
+  // Màn hình khóa toàn phần cho NHÂN VIÊN chưa Check-in vào ca:
+  // Không hiển thị đơn, bàn, menu để tránh thao tác duyệt món lung tung & không nhận thông báo khi ngoài ca.
+  if (isStaffOnly && !user.isOnShift) {
+    return (
+      <div className="min-h-screen flex flex-col bg-slate-50 px-4 py-6 pt-[calc(24px+env(safe-area-inset-top))] pb-[calc(24px+env(safe-area-inset-bottom))]">
+        <div className="flex items-center justify-between max-w-md w-full mx-auto">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandLogo className="h-9 w-9 rounded-xl shadow-xs shrink-0" />
+            <div className="min-w-0">
+              <div className="truncate text-sm font-extrabold text-slate-900">{storeName || 'OrderQR'}</div>
+              <div className="truncate text-[11px] font-semibold text-amber-700">{getUserRoleLabel(user)}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-extrabold text-rose-700 hover:bg-rose-100 cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>Đăng xuất</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 flex items-center justify-center py-6">
+          <motion.div
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-xl space-y-5 text-center"
+          >
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 shadow-inner">
+              {gpsEnabled ? <MapPin className="h-8 w-8" /> : <ClipboardList className="h-8 w-8" />}
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-600">
+                <span className="h-2 w-2 rounded-full bg-slate-400" />
+                Bạn đang ngoài ca làm việc
+              </div>
+              <h1 className="text-xl font-black text-slate-900">Xin chào, {user.fullName}</h1>
+              <p className="text-xs leading-relaxed text-slate-500">
+                Vui lòng <b>Check-in vào ca</b> để mở màn hình đơn hàng và bắt đầu nhận thông báo đơn mới.
+                Khi chưa vào ca, hệ thống sẽ ẩn toàn bộ đơn &amp; tắt thông báo cho bạn.
+              </p>
+            </div>
+
+            {gpsEnabled ? (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-left text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 font-extrabold text-emerald-900">
+                  <LocateFixed className="h-4 w-4 text-emerald-600 shrink-0" />
+                  Chấm công GPS đang bật (tối đa {storeGps?.radius || 150}m)
+                </div>
+                <p className="text-[11px] text-emerald-800 leading-relaxed">
+                  Bạn cần bật <b>Vị trí (Location)</b> trong suốt ca làm. Nếu rời khỏi quán quá 15 phút mà quên tan ca, hệ thống sẽ cảnh báo và tự động tan ca.
+                </p>
+                {gpsError && (
+                  <div className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-700">
+                    {gpsError}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
+                Quán chưa bật định vị GPS — giờ làm của bạn vẫn được ghi nhận đầy đủ khi bấm Check-in &amp; Tan ca.
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={shiftBusy}
+              onClick={() => void handleCheckIn()}
+              className="w-full h-12 rounded-2xl bg-emerald-600 text-sm font-black text-white shadow-md shadow-emerald-600/20 hover:bg-emerald-700 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              {shiftBusy ? (
+                <>
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  <span>{gpsEnabled ? 'Đang kiểm tra vị trí GPS...' : 'Đang vào ca...'}</span>
+                </>
+              ) : (
+                <>
+                  <LocateFixed className="h-4 w-4" />
+                  <span>Check-in vào ca ngay</span>
+                </>
+              )}
+            </button>
+
+            <p className="text-[11px] text-slate-400">
+              Lưu ý: Khi hết ca nhớ bấm <b>Tan ca</b> để hệ thống tính đúng giờ làm việc.
+            </p>
+          </motion.div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50">
+      {/* Khóa màn hình nếu nhân viên đã vào ca nhưng tắt Vị trí (GPS) khi quán đang bật chấm công GPS */}
+      {isStaffOnly && user.isOnShift && gpsEnabled && (gpsStatus === 'denied' || gpsStatus === 'unsupported') && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl space-y-4">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+              <AlertTriangle className="h-7 w-7" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-lg font-black text-slate-900">Cần bật Vị trí (GPS)</h2>
+              <p className="text-xs leading-relaxed text-slate-600">
+                {gpsError || 'Quán yêu cầu bật vị trí trong suốt ca làm việc. Hãy bật quyền Vị trí để tiếp tục thao tác.'}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-2">
+              <button
+                type="button"
+                onClick={() => void checkShiftLocation()}
+                className="h-11 rounded-xl bg-amber-400 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
+              >
+                Đã bật GPS — Kiểm tra lại
+              </button>
+              <button
+                type="button"
+                disabled={shiftBusy}
+                onClick={() => void handleCheckOut()}
+                className="h-11 rounded-xl border border-rose-300 bg-rose-50 text-xs font-extrabold text-rose-700 hover:bg-rose-100 cursor-pointer"
+              >
+                Tan ca ngay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Desktop Sidebar: Header/Footer shrink-0, middle menu scrolls */}
       <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-900 text-slate-100">
         {/* Top fixed header */}
@@ -319,41 +575,40 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {/* Scrollable view body — chừa đủ khoảng trống đáy để thanh công cụ mobile không bao giờ đè lên nội dung cuối */}
         <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 lg:p-6 pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-8 thin-scroll">
-          {isStaffOnly && (
-            user.isOnShift ? (
-              <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs">
+          {isStaffOnly && user.isOnShift && (
+            <div className="mb-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500 animate-pulse" />
                   <div className="min-w-0">
                     <span className="font-extrabold text-emerald-900">Đang trong ca</span>
-                    <span className="hidden sm:inline text-emerald-700 ml-1.5">• Đang nhận thông báo đơn</span>
+                    <span className="hidden sm:inline text-emerald-700 ml-1.5">
+                      • {gpsEnabled ? 'Đang bật GPS chấm công' : 'Đang nhận thông báo đơn'}
+                    </span>
+                    <span className="sm:hidden block text-[10px] text-emerald-700">
+                      Nhớ bấm Tan ca khi hết giờ làm
+                    </span>
                   </div>
                 </div>
                 <button
                   disabled={shiftBusy}
                   onClick={() => void handleCheckOut()}
-                  className="shrink-0 h-9 rounded-xl border border-rose-300 bg-white px-3 text-xs font-extrabold text-rose-700 hover:bg-rose-50 disabled:opacity-60 cursor-pointer"
+                  className="shrink-0 h-9 rounded-xl border border-rose-300 bg-white px-3.5 text-xs font-extrabold text-rose-700 hover:bg-rose-50 disabled:opacity-60 cursor-pointer shadow-2xs"
                 >
                   {shiftBusy ? 'Đang lưu...' : 'Tan ca'}
                 </button>
               </div>
-            ) : (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs">
-                <div className="min-w-0">
-                  <div className="font-extrabold text-amber-950">Bạn đang ngoài ca — Chưa nhận thông báo</div>
-                  <div className="text-[11px] text-amber-800 mt-0.5">
-                    Bấm Check-in để bắt đầu tính giờ làm &amp; nhận đơn mới.
+              {outOfRangeInfo && (
+                <div className="flex items-start gap-2 rounded-2xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                  <div className="min-w-0 flex-1 leading-relaxed">
+                    <b>Cảnh báo ngoài phạm vi quán ({outOfRangeInfo.distance}m / {outOfRangeInfo.radius}m):</b>{' '}
+                    Đã rời quán khoảng <b>{outOfRangeInfo.minutesOut} phút</b>. Nếu không quay lại trong{' '}
+                    <b>{Math.max(1, 15 - outOfRangeInfo.minutesOut)} phút</b>, hệ thống sẽ cảnh báo chủ quán và tự động tan ca cho bạn.
                   </div>
                 </div>
-                <button
-                  disabled={shiftBusy}
-                  onClick={() => void handleCheckIn()}
-                  className="shrink-0 h-9 rounded-xl bg-emerald-600 px-3.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer shadow-xs"
-                >
-                  {shiftBusy ? 'Đang vào ca...' : 'Check-in vào ca'}
-                </button>
-              </div>
-            )
+              )}
+            </div>
           )}
           {children}
         </main>

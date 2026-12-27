@@ -5,13 +5,16 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  LocateFixed,
+  MapPin,
   RefreshCw,
   Save,
+  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
-import type { AttendanceLog, User } from '../../types';
+import type { AttendanceLog, StoreGpsSettings, User } from '../../types';
 import { formatDateTime, formatVnd } from '../../utils/format';
 import { useDialog } from '../AppDialogProvider';
 
@@ -51,6 +54,14 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
   const [logs, setLogs] = useState<AttendanceLog[]>([]);
   const [viewMode, setViewMode] = useState<'summary' | 'logs'>('summary');
 
+  // Cấu hình tọa độ GPS chấm công của quán
+  const [gps, setGps] = useState<StoreGpsSettings>({ enabled: false, lat: 0, lng: 0, radius: 150 });
+  const [gpsRadius, setGpsRadius] = useState(150);
+  const [samplingGps, setSamplingGps] = useState(false);
+  const [sampleProgress, setSampleProgress] = useState(0);
+  const [sampledCoords, setSampledCoords] = useState<{ lat: number; lng: number; accuracy: number } | null>(null);
+  const [savingGps, setSavingGps] = useState(false);
+
   // Modal chốt lương / thưởng / khấu trừ
   const [paying, setPaying] = useState<{
     row: PayrollStaffRow;
@@ -64,6 +75,7 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
     const res = await apiRequest<{
       payDay?: number;
       payrollNote?: string;
+      gps?: StoreGpsSettings;
       staffSummary?: PayrollStaffRow[];
       logs?: AttendanceLog[];
     }>('getAttendanceSummary', { month: m });
@@ -74,8 +86,103 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
     }
     if (typeof res.payDay === 'number') setPayDay(res.payDay);
     if (typeof res.payrollNote === 'string') setPayrollNote(res.payrollNote);
+    if (res.gps) {
+      setGps(res.gps);
+      setGpsRadius(res.gps.radius || 150);
+    }
     setStaffSummary(res.staffSummary || []);
     setLogs(res.logs || []);
+  };
+
+  // Lấy mẫu tọa độ GPS trong ~3.5 giây để vị trí chính xác nhất (chọn mẫu có sai số accuracy nhỏ nhất)
+  const handleSampleStoreGps = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      toast('Thiết bị hoặc trình duyệt không hỗ trợ định vị GPS.', 'error');
+      return;
+    }
+    setSamplingGps(true);
+    setSampleProgress(1);
+    setSampledCoords(null);
+    let best: { lat: number; lng: number; accuracy: number } | null = null;
+    let watchId: number | null = null;
+    const startedAt = Date.now();
+    const durationMs = 3500;
+
+    const finish = () => {
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      window.clearInterval(timer);
+      setSamplingGps(false);
+      setSampleProgress(0);
+      if (best) {
+        setSampledCoords(best);
+        toast(`Đã lấy tọa độ chuẩn xác (sai số ±${best.accuracy}m). Bấm "Xác nhận & lưu GPS" để kích hoạt!`, 'success');
+      } else {
+        toast('Không lấy được tín hiệu GPS. Vui lòng bật quyền Vị trí và thử lại.', 'error');
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      const pct = Math.min(100, Math.round(((Date.now() - startedAt) / durationMs) * 100));
+      setSampleProgress(pct);
+      if (Date.now() - startedAt >= durationMs) {
+        finish();
+      }
+    }, 150);
+
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const candidate = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: Math.round(pos.coords.accuracy || 0),
+        };
+        if (!best || candidate.accuracy < best.accuracy) {
+          best = candidate;
+        }
+      },
+      (err) => {
+        if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+        window.clearInterval(timer);
+        setSamplingGps(false);
+        setSampleProgress(0);
+        toast(
+          err.code === err.PERMISSION_DENIED
+            ? 'Bạn chưa cấp quyền Vị trí (GPS). Vui lòng cho phép vị trí trong trình duyệt!'
+            : 'Lỗi lấy tọa độ GPS. Hãy thử đứng gần cửa sổ/ngoài trời hơn.',
+          'error'
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+    );
+  };
+
+  const handleSaveGps = async (enabled: boolean) => {
+    const targetLat = sampledCoords?.lat ?? gps.lat;
+    const targetLng = sampledCoords?.lng ?? gps.lng;
+    if (enabled && (!targetLat || !targetLng)) {
+      toast('Vui lòng bấm "Lấy tọa độ quán" trước khi lưu!', 'warning');
+      return;
+    }
+    setSavingGps(true);
+    const res = await apiRequest<{ gps?: StoreGpsSettings }>('saveStoreGpsSettings', {
+      enabled,
+      lat: targetLat,
+      lng: targetLng,
+      radius: gpsRadius,
+    });
+    setSavingGps(false);
+    if (!res.ok) {
+      toast(res.error || 'Không lưu được cấu hình GPS', 'error');
+      return;
+    }
+    if (res.gps) setGps(res.gps);
+    setSampledCoords(null);
+    toast(
+      enabled
+        ? `Đã bật chấm công GPS (bán kính ${gpsRadius}m)! Nhân viên sẽ bắt buộc bật vị trí khi làm việc.`
+        : 'Đã tắt yêu cầu GPS. Nhân viên vẫn check-in/out bình thường và giờ làm vẫn được lưu.',
+      'success'
+    );
   };
 
   useEffect(() => {
@@ -256,6 +363,137 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
           </div>
         </div>
       </div>
+
+      {/* Cấu hình tọa độ GPS chấm công của quán (Hướng dẫn trực tiếp khi chưa bật) */}
+      {isManager && (
+        <div
+          className={`rounded-2xl border p-4 shadow-xs space-y-3 ${
+            gps.enabled
+              ? 'border-emerald-200 bg-emerald-50/60'
+              : 'border-amber-300 bg-amber-50/70'
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                  gps.enabled ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-200/80 text-amber-900'
+                }`}
+              >
+                {gps.enabled ? <ShieldCheck className="h-5 w-5" /> : <MapPin className="h-5 w-5" />}
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    {gps.enabled ? 'Chấm công GPS đang hoạt động' : 'Chưa cấu hình tọa độ GPS của quán'}
+                  </h3>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      gps.enabled
+                        ? 'bg-emerald-200/80 text-emerald-900'
+                        : 'bg-amber-200 text-amber-900'
+                    }`}
+                  >
+                    {gps.enabled ? `Bán kính ${gps.radius}m` : 'Đang tắt GPS'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                  {gps.enabled
+                    ? `Tọa độ quán: ${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)} • Nhân viên bắt buộc bật vị trí khi làm việc; rời quán quá 15 phút sẽ tự động tan ca & cảnh báo.`
+                    : 'Hiện nhân viên vẫn Check-in / Tan ca & lưu giờ làm bình thường. Hãy cài đặt tọa độ để bắt buộc định vị và tự động tan ca khi nhân viên quên out!'}
+                </p>
+              </div>
+            </div>
+            {gps.enabled && (
+              <button
+                type="button"
+                disabled={savingGps}
+                onClick={() => void handleSaveGps(false)}
+                className="h-8 rounded-xl border border-rose-200 bg-white px-3 text-[11px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-60 cursor-pointer shrink-0"
+              >
+                Tắt GPS
+              </button>
+            )}
+          </div>
+
+          {!gps.enabled && (
+            <div className="rounded-xl bg-white/90 border border-amber-200 p-3 text-xs text-slate-700 space-y-1">
+              <div className="font-extrabold text-amber-950 mb-1">Hướng dẫn thiết lập nhanh (1 lần duy nhất):</div>
+              <div><b>Bước 1:</b> Đứng tại quán (gần quầy thu ngân hoặc chính giữa quán).</div>
+              <div><b>Bước 2:</b> Bấm <b>Lấy tọa độ quán</b> bên dưới và đợi <b>3–5 giây</b> để điện thoại chốt vị trí chuẩn xác nhất.</div>
+              <div><b>Bước 3:</b> Chọn bán kính cho phép rồi bấm <b>Xác nhận &amp; bật GPS</b>.</div>
+            </div>
+          )}
+
+          {samplingGps && (
+            <div className="rounded-xl bg-white border border-amber-200 p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+                <span className="inline-flex items-center gap-1.5">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-600" />
+                  Đang lấy tọa độ chuẩn xác, vui lòng giữ yên máy...
+                </span>
+                <span>{sampleProgress}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-amber-100">
+                <div
+                  className="h-full rounded-full bg-amber-500 transition-all duration-150"
+                  style={{ width: `${sampleProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {sampledCoords && !samplingGps && (
+            <div className="rounded-xl bg-white border border-emerald-300 p-3 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <b>Đã bắt tọa độ mới:</b> {sampledCoords.lat.toFixed(6)}, {sampledCoords.lng.toFixed(6)}{' '}
+                <span className="text-emerald-700">(sai số ±{sampledCoords.accuracy}m)</span>
+              </div>
+              <span className="text-[11px] font-bold text-emerald-700">Sẵn sàng lưu!</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <div className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-slate-200 px-2.5 h-10 text-xs">
+              <span className="font-bold text-slate-500">Bán kính:</span>
+              {[100, 150, 200].map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setGpsRadius(r)}
+                  className={`h-7 rounded-lg px-2.5 text-[11px] font-extrabold transition cursor-pointer ${
+                    gpsRadius === r
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {r}m
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              disabled={samplingGps || savingGps}
+              onClick={handleSampleStoreGps}
+              className="h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white border border-slate-300 px-3.5 text-xs font-extrabold text-slate-900 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+            >
+              <LocateFixed className={`h-4 w-4 text-amber-600 ${samplingGps ? 'animate-pulse' : ''}`} />
+              {samplingGps ? 'Đang định vị...' : gps.enabled ? 'Cập nhật lại tọa độ' : 'Lấy tọa độ quán'}
+            </button>
+
+            <button
+              type="button"
+              disabled={samplingGps || savingGps || (!sampledCoords && !gps.enabled)}
+              onClick={() => void handleSaveGps(true)}
+              className="h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer shadow-xs"
+            >
+              <Save className="h-4 w-4" />
+              {savingGps ? 'Đang lưu...' : sampledCoords ? 'Xác nhận & bật GPS' : 'Lưu bán kính'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Cài đặt ngày trả lương (Chỉ chủ quán / quản lý) */}
       {isManager && (

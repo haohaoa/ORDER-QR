@@ -118,6 +118,7 @@ async function ensureMultiTenantSchema(env: Env): Promise<void> {
       'ALTER TABLE Users ADD COLUMN isOnShift INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE Users ADD COLUMN hourlyRate REAL NOT NULL DEFAULT 0',
       "ALTER TABLE Users ADD COLUMN lastCheckInAt TEXT DEFAULT ''",
+      "ALTER TABLE Users ADD COLUMN outOfRangeSince TEXT DEFAULT ''",
       "ALTER TABLE Tables ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
       "ALTER TABLE MenuCategories ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
       "ALTER TABLE MenuItems ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
@@ -178,6 +179,52 @@ async function ensureMultiTenantSchema(env: Env): Promise<void> {
 
 function storeKey(storeId: string, key: string): string {
   return !storeId || storeId === DEFAULT_STORE_ID ? key : `s_${storeId}::${key}`;
+}
+
+interface StoreGpsConfig {
+  enabled: boolean;
+  lat: number;
+  lng: number;
+  radius: number;
+}
+
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+async function getStoreGpsSettings(env: Env, storeId: string): Promise<StoreGpsConfig> {
+  const keys = [
+    storeKey(storeId, 'gpsEnabled'),
+    storeKey(storeId, 'gpsLat'),
+    storeKey(storeId, 'gpsLng'),
+    storeKey(storeId, 'gpsRadius'),
+  ];
+  const { results } = await env.DB.prepare(
+    'SELECT key, value FROM Settings WHERE key IN (?, ?, ?, ?)'
+  )
+    .bind(...keys)
+    .all<{ key: string; value: string }>()
+    .catch(() => ({ results: [] as { key: string; value: string }[] }));
+  const map = new Map(results.map((r) => [r.key, r.value]));
+  const lat = Number(map.get(keys[1]) ?? NaN);
+  const lng = Number(map.get(keys[2]) ?? NaN);
+  const rawRadius = Number(map.get(keys[3]) ?? 150);
+  const radius = Number.isFinite(rawRadius) ? Math.min(1000, Math.max(50, Math.round(rawRadius))) : 150;
+  const validCoords = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0);
+  const enabled = map.get(keys[0]) === '1' && validCoords;
+  return {
+    enabled,
+    lat: validCoords ? lat : 0,
+    lng: validCoords ? lng : 0,
+    radius,
+  };
 }
 
 async function resolvePublicStore(env: Env, payload: JsonObj): Promise<{ ok: true; storeId: string; store: JsonObj } | { ok: false; error: string }> {
@@ -371,6 +418,8 @@ interface HydratedUser {
   isOnShift: boolean;
   hourlyRate: number;
   lastCheckInAt: string;
+  outOfRangeSince: string;
+  storeGps?: StoreGpsConfig;
   permissions: { steps: string[]; manageGeneral: boolean; adminAccounts: boolean };
   createdAt: string;
   updatedAt: string;
@@ -379,11 +428,12 @@ interface HydratedUser {
 async function hydrateUser(env: Env, u: JsonObj): Promise<HydratedUser> {
   const storeId = String(u.storeId || DEFAULT_STORE_ID);
   const isSuperAdmin = toBool(u.isSuperAdmin) || String(u.email).toLowerCase() === 'admin';
-  const [{ results }, storeRow] = await Promise.all([
+  const [{ results }, storeRow, storeGps] = await Promise.all([
     env.DB.prepare('SELECT stepId FROM UserStepPermissions WHERE userId = ?').bind(String(u.id)).all<{ stepId: string }>(),
     isSuperAdmin
       ? Promise.resolve(null)
       : env.DB.prepare('SELECT featuresJson, workflowPreset FROM Stores WHERE id = ?').bind(storeId).first<{ featuresJson: string; workflowPreset: string }>().catch(() => null),
+    getStoreGpsSettings(env, storeId),
   ]);
   return {
     id: String(u.id),
@@ -399,6 +449,8 @@ async function hydrateUser(env: Env, u: JsonObj): Promise<HydratedUser> {
     isOnShift: toBool(u.isOnShift),
     hourlyRate: Math.max(0, Number(u.hourlyRate || 0)),
     lastCheckInAt: String(u.lastCheckInAt || ''),
+    outOfRangeSince: String(u.outOfRangeSince || ''),
+    storeGps,
     permissions: {
       steps: results.map((r) => String(r.stepId)),
       manageGeneral: toBool(u.permManageGeneral),
@@ -432,6 +484,7 @@ async function getAllUsersHydrated(env: Env, storeId = DEFAULT_STORE_ID): Promis
     isOnShift: toBool(u.isOnShift),
     hourlyRate: Math.max(0, Number(u.hourlyRate || 0)),
     lastCheckInAt: String(u.lastCheckInAt || ''),
+    outOfRangeSince: String(u.outOfRangeSince || ''),
     permissions: {
       steps: stepMap.get(String(u.id)) || [],
       manageGeneral: toBool(u.permManageGeneral),
@@ -804,7 +857,8 @@ async function broadcastWebPush(
   kind: 'new_order' | 'step' | 'issue' | 'report',
   payloadObj: { title: string; body: string; tag?: string; url?: string },
   requiredStepId?: string,
-  storeId = DEFAULT_STORE_ID
+  storeId = DEFAULT_STORE_ID,
+  managersOnly = false
 ): Promise<number> {
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return 0;
   await ensurePushTable(env);
@@ -814,7 +868,7 @@ async function broadcastWebPush(
   if (!results.length) return 0;
 
   let usersMap: Map<string, HydratedUser> | null = null;
-  if (kind !== 'report') {
+  if (kind !== 'report' || managersOnly) {
     const users = await getAllUsersHydrated(env, storeId);
     usersMap = new Map(users.map((u) => [u.id, u]));
   }
@@ -828,11 +882,14 @@ async function broadcastWebPush(
       const u = usersMap.get(sub.userId);
       if (!u || u.status !== 'active') return false;
       const isManager = u.permissions.manageGeneral || u.permissions.adminAccounts || u.isSuperAdmin;
+      if (managersOnly && !isManager) return false;
       // Nhân viên (không phải chủ quán/quản lý): CHỈ nhận thông báo đẩy khi ĐÃ CHECK-IN VÀO CA (isOnShift = true)!
       if (!isManager && !u.isOnShift) return false;
       if (requiredStepId) {
         return isManager || u.permissions.steps.includes(requiredStepId);
       }
+    } else if (managersOnly) {
+      return false;
     }
     return true;
   });
@@ -840,6 +897,67 @@ async function broadcastWebPush(
   if (!targets.length) return 0;
   const settled = await Promise.all(targets.map((s) => sendSingleWebPush(env, s, payloadObj)));
   return settled.filter((r) => r.ok).length;
+}
+
+async function performAutoCheckOut(
+  env: Env,
+  userRow: JsonObj,
+  reasonNote = 'Tự động tan ca (rời khỏi vị trí quán quá 15 phút)'
+): Promise<{ durationMinutes: number; earnedAmount: number }> {
+  const now = nowIso();
+  const userId = String(userRow.id);
+  const storeId = String(userRow.storeId || DEFAULT_STORE_ID);
+  const fullName = String(userRow.fullName || 'Nhân viên');
+  const email = String(userRow.email || '');
+  const openRow = await env.DB.prepare(
+    "SELECT * FROM AttendanceLogs WHERE userId = ? AND storeId = ? AND (checkOutAt IS NULL OR checkOutAt = '') ORDER BY checkInAt DESC LIMIT 1"
+  )
+    .bind(userId, storeId)
+    .first<JsonObj>();
+  let durationMinutes = 0;
+  let earnedAmount = 0;
+  if (openRow) {
+    const inMs = new Date(String(openRow.checkInAt)).getTime();
+    const outMs = new Date(now).getTime();
+    // Trừ đi 15 phút sau khi đã rời khỏi quán để tránh tính dư giờ đi về
+    durationMinutes = Math.max(1, Math.round((outMs - inMs) / 60000));
+    const rate = Math.max(0, Number(openRow.hourlyRate || userRow.hourlyRate || 0));
+    earnedAmount = Math.round((durationMinutes / 60) * rate);
+    const mergedNote = [String(openRow.note || '').trim(), reasonNote].filter(Boolean).join(' • ');
+    await env.DB.batch([
+      env.DB.prepare(
+        'UPDATE AttendanceLogs SET checkOutAt = ?, durationMinutes = ?, hourlyRate = ?, earnedAmount = ?, note = ?, updatedAt = ? WHERE id = ?'
+      ).bind(now, durationMinutes, rate, earnedAmount, mergedNote, now, String(openRow.id)),
+      env.DB.prepare("UPDATE Users SET isOnShift = 0, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, userId),
+    ]);
+  } else {
+    await env.DB.prepare("UPDATE Users SET isOnShift = 0, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, userId).run();
+  }
+  await logAudit(
+    env,
+    { id: userId, email, fullName } as HydratedUser,
+    'SHIFT_AUTO_CHECKOUT',
+    'user',
+    userId,
+    `${fullName} tự động tan ca: ${reasonNote} (${durationMinutes} phút • ${formatVnd(earnedAmount)})`,
+    '',
+    storeId
+  );
+  const appBase = env.PUBLIC_APP_URL ? env.PUBLIC_APP_URL.replace(/\/$/, '') : '';
+  await broadcastWebPush(
+    env,
+    'issue',
+    {
+      title: `⚠️ Cảnh báo quên tan ca • ${fullName}`,
+      body: `${fullName} đã rời khỏi vị trí quán quá 15 phút. Hệ thống đã tự động tan ca (${durationMinutes} phút).`,
+      tag: `autocheckout-${userId}`,
+      url: `${appBase}/?tab=payroll`,
+    },
+    undefined,
+    storeId,
+    true
+  ).catch(() => null);
+  return { durationMinutes, earnedAmount };
 }
 
 async function sendOrderPushNotification(env: Env, order: JsonObj, kind: 'new_order' | 'step', storeId = DEFAULT_STORE_ID): Promise<void> {
@@ -1716,6 +1834,27 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
 
     case 'checkInShift': {
       const now = nowIso();
+      const isManager = user.isSuperAdmin || user.permissions.adminAccounts || user.permissions.manageGeneral;
+      const gps = await getStoreGpsSettings(env, user.storeId);
+      let checkInNote = String(payload.note || '');
+      if (gps.enabled && !isManager) {
+        const lat = Number(payload.lat);
+        const lng = Number(payload.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+          return {
+            ok: false,
+            error: 'Quán đã bật chấm công GPS. Vui lòng bật vị trí (Location) để check-in vào ca!',
+          };
+        }
+        const dist = Math.round(haversineMeters(lat, lng, gps.lat, gps.lng));
+        if (dist > gps.radius) {
+          return {
+            ok: false,
+            error: `Bạn đang cách quán ${dist}m (cho phép tối đa ${gps.radius}m). Hãy di chuyển đến quán để check-in!`,
+          };
+        }
+        checkInNote = checkInNote ? `${checkInNote} • GPS ${dist}m` : `GPS ${dist}m`;
+      }
       const existingOpen = await env.DB.prepare(
         "SELECT id FROM AttendanceLogs WHERE userId = ? AND storeId = ? AND (checkOutAt IS NULL OR checkOutAt = '') LIMIT 1"
       ).bind(user.id, user.storeId).first<{ id: string }>();
@@ -1724,13 +1863,13 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         await env.DB.batch([
           env.DB.prepare(
             'INSERT INTO AttendanceLogs (id, userId, storeId, checkInAt, checkOutAt, durationMinutes, hourlyRate, earnedAmount, note, updatedAt) VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?, ?)'
-          ).bind(logId, user.id, user.storeId, now, '', Number(user.hourlyRate || 0), String(payload.note || ''), now),
-          env.DB.prepare('UPDATE Users SET isOnShift = 1, lastCheckInAt = ?, updatedAt = ? WHERE id = ?').bind(now, now, user.id),
+          ).bind(logId, user.id, user.storeId, now, '', Number(user.hourlyRate || 0), checkInNote, now),
+          env.DB.prepare("UPDATE Users SET isOnShift = 1, lastCheckInAt = ?, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, now, user.id),
         ]);
       } else {
-        await env.DB.prepare('UPDATE Users SET isOnShift = 1, updatedAt = ? WHERE id = ?').bind(now, user.id).run();
+        await env.DB.prepare("UPDATE Users SET isOnShift = 1, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, user.id).run();
       }
-      await logAudit(env, user, 'SHIFT_CHECKIN', 'user', user.id, `${user.fullName} đã Check-in vào ca`, '', user.storeId);
+      await logAudit(env, user, 'SHIFT_CHECKIN', 'user', user.id, `${user.fullName} đã Check-in vào ca${checkInNote ? ` (${checkInNote})` : ''}`, '', user.storeId);
       const refreshed = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(user.id).first<JsonObj>();
       return { ok: true, user: refreshed ? await hydrateUser(env, refreshed) : user };
     }
@@ -1752,10 +1891,10 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           env.DB.prepare(
             'UPDATE AttendanceLogs SET checkOutAt = ?, durationMinutes = ?, hourlyRate = ?, earnedAmount = ?, updatedAt = ? WHERE id = ?'
           ).bind(now, durationMinutes, rate, earnedAmount, now, String(openRow.id)),
-          env.DB.prepare('UPDATE Users SET isOnShift = 0, updatedAt = ? WHERE id = ?').bind(now, user.id),
+          env.DB.prepare("UPDATE Users SET isOnShift = 0, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, user.id),
         ]);
       } else {
-        await env.DB.prepare('UPDATE Users SET isOnShift = 0, updatedAt = ? WHERE id = ?').bind(now, user.id).run();
+        await env.DB.prepare("UPDATE Users SET isOnShift = 0, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, user.id).run();
       }
       await logAudit(
         env,
@@ -1771,12 +1910,106 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       return { ok: true, user: refreshed ? await hydrateUser(env, refreshed) : user, durationMinutes, earnedAmount };
     }
 
+    case 'reportShiftLocation': {
+      const gps = await getStoreGpsSettings(env, user.storeId);
+      if (!gps.enabled || !user.isOnShift) {
+        return { ok: true, skipped: true, inRange: true, autoCheckedOut: false };
+      }
+      const isManager = user.isSuperAdmin || user.permissions.adminAccounts || user.permissions.manageGeneral;
+      if (isManager) {
+        return { ok: true, skipped: true, inRange: true, autoCheckedOut: false };
+      }
+      const lat = Number(payload.lat);
+      const lng = Number(payload.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+        return { ok: false, error: 'Tọa độ GPS không hợp lệ' };
+      }
+      const dist = Math.round(haversineMeters(lat, lng, gps.lat, gps.lng));
+      const now = nowIso();
+      if (dist <= gps.radius) {
+        if (user.outOfRangeSince) {
+          await env.DB.prepare("UPDATE Users SET outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, user.id).run();
+        }
+        return { ok: true, inRange: true, distance: dist, radius: gps.radius, minutesOut: 0, autoCheckedOut: false };
+      }
+      // Đang ở ngoài phạm vi quán
+      const userRow = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(user.id).first<JsonObj>();
+      const outSince = String(userRow?.outOfRangeSince || '').trim();
+      if (!outSince) {
+        await env.DB.prepare('UPDATE Users SET outOfRangeSince = ?, updatedAt = ? WHERE id = ?').bind(now, now, user.id).run();
+        return { ok: true, inRange: false, distance: dist, radius: gps.radius, minutesOut: 0, outOfRangeSince: now, autoCheckedOut: false };
+      }
+      const elapsedMin = (Date.now() - new Date(outSince).getTime()) / 60000;
+      if (elapsedMin >= 15 && userRow) {
+        const result = await performAutoCheckOut(
+          env,
+          userRow,
+          `Tự động tan ca (cách quán ${dist}m quá 15 phút)`
+        );
+        const refreshed = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(user.id).first<JsonObj>();
+        return {
+          ok: true,
+          inRange: false,
+          distance: dist,
+          radius: gps.radius,
+          minutesOut: Math.floor(elapsedMin),
+          autoCheckedOut: true,
+          durationMinutes: result.durationMinutes,
+          earnedAmount: result.earnedAmount,
+          user: refreshed ? await hydrateUser(env, refreshed) : undefined,
+        };
+      }
+      return {
+        ok: true,
+        inRange: false,
+        distance: dist,
+        radius: gps.radius,
+        minutesOut: Math.max(0, Math.floor(elapsedMin)),
+        outOfRangeSince: outSince,
+        autoCheckedOut: false,
+      };
+    }
+
+    case 'saveStoreGpsSettings': {
+      if (requireAdmin()) return requireAdmin()!;
+      const enable = payload.enabled !== false;
+      const radiusRaw = Number(payload.radius ?? 150);
+      const radius = Number.isFinite(radiusRaw) ? Math.min(1000, Math.max(50, Math.round(radiusRaw))) : 150;
+      if (!enable) {
+        await setSetting(env, storeKey(sid, 'gpsEnabled'), '0');
+        await logAudit(env, user, 'PAYROLL_GPS_SAVE', 'settings', sid, 'Tắt chấm công theo tọa độ GPS', '', sid);
+        return { ok: true, gps: await getStoreGpsSettings(env, sid) };
+      }
+      const lat = Number(payload.lat);
+      const lng = Number(payload.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) {
+        return { ok: false, error: 'Tọa độ GPS chưa hợp lệ. Vui lòng bấm lấy tọa độ lại!' };
+      }
+      await Promise.all([
+        setSetting(env, storeKey(sid, 'gpsEnabled'), '1'),
+        setSetting(env, storeKey(sid, 'gpsLat'), String(lat)),
+        setSetting(env, storeKey(sid, 'gpsLng'), String(lng)),
+        setSetting(env, storeKey(sid, 'gpsRadius'), String(radius)),
+      ]);
+      await logAudit(
+        env,
+        user,
+        'PAYROLL_GPS_SAVE',
+        'settings',
+        sid,
+        `Bật chấm công GPS (${lat.toFixed(6)}, ${lng.toFixed(6)} • bán kính ${radius}m)`,
+        '',
+        sid
+      );
+      return { ok: true, gps: { enabled: true, lat, lng, radius } };
+    }
+
     case 'getAttendanceSummary': {
       const month = String(payload.month || nowIso().slice(0, 7)); // YYYY-MM
       const isManager = user.isSuperAdmin || user.permissions.adminAccounts || user.permissions.manageGeneral;
       const targetStore = sid;
       const likeMonth = `${month}%`;
-      const [logsRes, usersList, payRecordsRes, payDayRow, payNoteRow] = await Promise.all([
+      const [logsRes, usersList, payRecordsRes, payDayRow, payNoteRow, gps] = await Promise.all([
         isManager
           ? env.DB.prepare('SELECT * FROM AttendanceLogs WHERE storeId = ? AND checkInAt LIKE ? ORDER BY checkInAt DESC LIMIT 500').bind(targetStore, likeMonth).all<JsonObj>()
           : env.DB.prepare('SELECT * FROM AttendanceLogs WHERE storeId = ? AND userId = ? AND checkInAt LIKE ? ORDER BY checkInAt DESC LIMIT 200').bind(targetStore, user.id, likeMonth).all<JsonObj>(),
@@ -1784,6 +2017,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         env.DB.prepare('SELECT * FROM PayrollRecords WHERE storeId = ? AND month = ?').bind(targetStore, month).all<JsonObj>().catch(() => ({ results: [] as JsonObj[] })),
         env.DB.prepare('SELECT value FROM Settings WHERE key = ?').bind(storeKey(targetStore, 'payDay')).first<{ value: string }>().catch(() => null),
         env.DB.prepare('SELECT value FROM Settings WHERE key = ?').bind(storeKey(targetStore, 'payrollNote')).first<{ value: string }>().catch(() => null),
+        getStoreGpsSettings(env, targetStore),
       ]);
       const uMap = new Map(usersList.map((u) => [u.id, u]));
       const pMap = new Map((payRecordsRes.results || []).map((r) => [String(r.userId), r]));
@@ -1855,6 +2089,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         month,
         payDay: Math.min(31, Math.max(1, Number(payDayRow?.value || 5))),
         payrollNote: String(payNoteRow?.value || ''),
+        gps,
         logs,
         staffSummary,
       };
@@ -2394,6 +2629,21 @@ export default {
   },
 
   async scheduled(event: ScheduledEvent, env: Env): Promise<void> {
+    await ensureMultiTenantSchema(env);
+    if (event.cron === '*/15 * * * *') {
+      // Tự động tan ca cho nhân viên đã rời khỏi quán quá 15 phút (phòng trường hợp họ đóng app sau khi rời quán)
+      const { results } = await env.DB.prepare(
+        "SELECT * FROM Users WHERE isOnShift = 1 AND outOfRangeSince IS NOT NULL AND outOfRangeSince != ''"
+      )
+        .all<JsonObj>()
+        .catch(() => ({ results: [] as JsonObj[] }));
+      for (const u of results) {
+        const outMs = new Date(String(u.outOfRangeSince)).getTime();
+        if (Number.isFinite(outMs) && (Date.now() - outMs) / 60000 >= 15) {
+          await performAutoCheckOut(env, u, 'Tự động tan ca (rời khỏi quán >15 phút)').catch(() => null);
+        }
+      }
+    }
     if (event.cron === '0 15 * * *') {
       // Báo cáo chốt ca 22:00 giờ VN (15:00 UTC) qua Web Push
       const today = todayVnStr();
