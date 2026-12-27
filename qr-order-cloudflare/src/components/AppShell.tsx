@@ -126,6 +126,31 @@ export const AppShell: React.FC<AppShellProps> = ({
         resolve({ ok: false, denied: false, message: 'Thiết bị hoặc trình duyệt không hỗ trợ định vị GPS.' });
         return;
       }
+
+      const formatErr = (err: GeolocationPositionError) => {
+        const denied = err.code === err.PERMISSION_DENIED;
+        if (denied) {
+          return {
+            ok: false as const,
+            denied: true,
+            message: 'Trình duyệt đang chặn quyền Vị trí. Bấm biểu tượng ổ khóa cạnh địa chỉ web → Quyền → Vị trí → Cho phép.',
+          };
+        }
+        if (err.code === err.POSITION_UNAVAILABLE) {
+          return {
+            ok: false as const,
+            denied: false,
+            message: 'Thiết bị chưa nhận được tín hiệu GPS (thử bật Wi-Fi hoặc di chuyển ra gần cửa sổ).',
+          };
+        }
+        return {
+          ok: false as const,
+          denied: false,
+          message: 'Lấy vị trí quá lâu (hết thời gian chờ). Vui lòng bấm Check-in lại!',
+        };
+      };
+
+      // Thử chế độ chính xác cao trước; nếu lỗi tín hiệu/timeout thì tự động fallback sang Wi-Fi/mạng di động (ổn định hơn trong nhà & trên máy tính)
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           resolve({
@@ -136,16 +161,26 @@ export const AppShell: React.FC<AppShellProps> = ({
           });
         },
         (err) => {
-          const denied = err.code === err.PERMISSION_DENIED;
-          resolve({
-            ok: false,
-            denied,
-            message: denied
-              ? 'Bạn chưa bật quyền Vị trí (GPS). Hãy cấp quyền vị trí trong cài đặt trình duyệt để tiếp tục.'
-              : 'Không lấy được tín hiệu GPS. Vui lòng bật Định vị trên điện thoại và thử lại.',
-          });
+          if (err.code === err.PERMISSION_DENIED) {
+            resolve(formatErr(err));
+            return;
+          }
+          navigator.geolocation.getCurrentPosition(
+            (pos2) => {
+              resolve({
+                ok: true,
+                lat: pos2.coords.latitude,
+                lng: pos2.coords.longitude,
+                accuracy: Math.round(pos2.coords.accuracy || 0),
+              });
+            },
+            (err2) => {
+              resolve(formatErr(err2));
+            },
+            { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
+          );
         },
-        { enableHighAccuracy: true, timeout: 12000, maximumAge: 10000 }
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
       );
     });
 
@@ -245,10 +280,9 @@ export const AppShell: React.FC<AppShellProps> = ({
       const loc = await getCurrentCoords();
       if (!loc.ok) {
         setGpsStatus(loc.denied ? 'denied' : 'unsupported');
-        const msg = 'Chưa bật vị trí (GPS). Vui lòng bật vị trí trên điện thoại rồi thử lại!';
-        setGpsError(msg);
+        setGpsError(loc.message);
         setShiftBusy(false);
-        toast(msg, 'error');
+        toast(loc.message, 'error');
         return;
       }
       setGpsStatus('ok');
