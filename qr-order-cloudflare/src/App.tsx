@@ -598,6 +598,21 @@ const MainApp: React.FC = () => {
     void enterWorkspaceForUser(loggedInUser);
   };
 
+  const forceLogout = useCallback(
+    async (reason?: string) => {
+      if (reason) toast(reason, 'warning');
+      await apiRequest('authLogout').catch(() => null);
+      setSavedToken('');
+      setActiveStore('', '');
+      setSuperStoreId('');
+      setSuperStoreName('');
+      removeCache(CACHE_KEYS.STAFF_WORKSPACE);
+      setUser(null);
+      setView('login');
+    },
+    [toast]
+  );
+
   const handleLogout = async () => {
     const ok = await confirm(
       'Xác nhận đăng xuất',
@@ -605,14 +620,7 @@ const MainApp: React.FC = () => {
       { danger: true, confirmText: 'Đăng xuất', cancelText: 'Ở lại' }
     );
     if (!ok) return;
-    await apiRequest('authLogout');
-    setSavedToken('');
-    setActiveStore('', '');
-    setSuperStoreId('');
-    setSuperStoreName('');
-    removeCache(CACHE_KEYS.STAFF_WORKSPACE);
-    setUser(null);
-    setView('login');
+    await forceLogout();
   };
 
   const handleEnterStore = (store: StoreItem, keepCurrentTab = false) => {
@@ -683,6 +691,7 @@ const MainApp: React.FC = () => {
       activeTab={activeTab}
       onSelectTab={handleSelectTab}
       onLogout={handleLogout}
+      onForceLogout={forceLogout}
       onOpenGuestMenu={() => setView('guest')}
       syncing={syncing}
       lastSyncedAt={lastSyncedAt}

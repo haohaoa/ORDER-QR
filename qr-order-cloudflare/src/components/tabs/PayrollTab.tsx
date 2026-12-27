@@ -62,6 +62,39 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
   const [sampleProgress, setSampleProgress] = useState(0);
   const [sampledCoords, setSampledCoords] = useState<{ lat: number; lng: number; accuracy: number } | null>(null);
   const [savingGps, setSavingGps] = useState(false);
+  const [ownerLocReady, setOwnerLocReady] = useState<'checking' | 'granted' | 'denied' | 'unsupported'>('checking');
+  const [ownerLocError, setOwnerLocError] = useState('');
+
+  const checkOwnerLocationPermission = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setOwnerLocReady('unsupported');
+      setOwnerLocError('Thiết bị hoặc trình duyệt không hỗ trợ định vị GPS.');
+      return;
+    }
+    setOwnerLocReady('checking');
+    setOwnerLocError('');
+    navigator.geolocation.getCurrentPosition(
+      () => {
+        setOwnerLocReady('granted');
+        setOwnerLocError('');
+      },
+      (err) => {
+        setOwnerLocReady(err.code === err.PERMISSION_DENIED ? 'denied' : 'unsupported');
+        setOwnerLocError(
+          err.code === err.PERMISSION_DENIED
+            ? 'Bạn chưa bật quyền Vị trí (GPS). Vui lòng cho phép vị trí trong trình duyệt / điện thoại để lấy tọa độ quán.'
+            : 'Chưa nhận được tín hiệu GPS. Vui lòng bật Định vị trên điện thoại rồi bấm Kiểm tra lại.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 }
+    );
+  };
+
+  useEffect(() => {
+    if (!initialized || gps.enabled || !isManager) return;
+    checkOwnerLocationPermission();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialized, gps.enabled, isManager]);
 
   // Modal chốt lương / thưởng / khấu trừ
   const [paying, setPaying] = useState<{
@@ -309,6 +342,39 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
           </div>
 
           {isManager ? (
+            ownerLocReady !== 'granted' ? (
+              <div className="space-y-4">
+                <div className="rounded-2xl bg-white border border-rose-200 p-4 text-xs text-slate-700 space-y-2 text-center">
+                  <div className="font-extrabold text-rose-900 text-sm">
+                    {ownerLocReady === 'checking'
+                      ? 'Đang kiểm tra trạng thái vị trí...'
+                      : 'Vui lòng bật Vị trí (GPS) trên thiết bị'}
+                  </div>
+                  <p className="text-slate-600 leading-relaxed">
+                    {ownerLocError ||
+                      'Hệ thống cần quyền Vị trí của bạn để lấy đúng tọa độ quán trước khi chuyển sang bước chấm công.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={ownerLocReady === 'checking'}
+                  onClick={checkOwnerLocationPermission}
+                  className="w-full h-12 inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-400 px-4 text-sm font-black text-slate-950 hover:bg-amber-300 disabled:opacity-60 cursor-pointer shadow-xs"
+                >
+                  {ownerLocReady === 'checking' ? (
+                    <>
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                      <span>Đang kiểm tra vị trí...</span>
+                    </>
+                  ) : (
+                    <>
+                      <LocateFixed className="h-4 w-4" />
+                      <span>Bật / Kiểm tra lại vị trí</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
             <>
               <div className="rounded-2xl bg-white border border-amber-200 p-4 text-xs text-slate-700 space-y-2">
                 <div className="font-extrabold text-amber-950">
@@ -389,6 +455,7 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
                 </div>
               </div>
             </>
+            )
           ) : (
             <div className="rounded-2xl bg-white border border-amber-200 p-4 text-center text-xs text-slate-600">
               Vui lòng báo chủ quán vào mục <b>Chấm công &amp; Lương</b> để thiết lập tọa độ quán.
