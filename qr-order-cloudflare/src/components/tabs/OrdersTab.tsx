@@ -351,30 +351,59 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   return (
     <div className="space-y-2.5 sm:space-y-5">
 
-      {/* Filter pills đồng bộ động theo các bước ĐANG BẬT — gọn 1 dòng vuốt ngang kiểu ShopeeFood */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5 thin-scroll">
-          {filterTabs.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setFilter(t.id)}
-              className={`shrink-0 rounded-lg sm:rounded-xl px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold transition cursor-pointer whitespace-nowrap ${
-                filter === t.id
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+      {/* Segmented 4-column Tab Bar (chuẩn prototype OrderQR Mobile Redesign) */}
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-4 gap-1 rounded-[14px] bg-slate-200 p-1">
+          {filterTabs.slice(0, 4).map((t) => {
+            const m = t.label.match(/^(.*)\s+\((\d+)\)$/);
+            const name = m ? m[1].replace('Bếp / Pha chế', 'Bếp / Pha') : t.label;
+            const cnt = m ? m[2] : '';
+            const active = filter === t.id;
+            return (
+              <button
+                key={t.id}
+                aria-pressed={active}
+                onClick={() => setFilter(t.id)}
+                className={`h-11 rounded-[10px] text-[11px] leading-[15px] transition cursor-pointer flex flex-col items-center justify-center ${
+                  active
+                    ? 'bg-slate-900 text-white font-extrabold shadow-xs'
+                    : 'bg-transparent text-slate-700 font-bold hover:bg-white/60'
+                }`}
+              >
+                <span className="truncate max-w-full px-1">{name}</span>
+                {cnt !== '' && <span className="text-[11px] opacity-90">{cnt}</span>}
+              </button>
+            );
+          })}
         </div>
+
+        {filterTabs.length > 4 && (
+          <div className="flex gap-1.5 overflow-x-auto thin-scroll">
+            {filterTabs.slice(4).map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setFilter(t.id)}
+                className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                  filter === t.id
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {canPerformStep(user.permissions, approvalStepId) && pendingReceiveCount >= 2 && (filter === 'pending' || filter === 'all') && (
           <button
             onClick={handleApproveAll}
-            className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-extrabold text-slate-950 hover:bg-amber-300 shadow-xs cursor-pointer whitespace-nowrap"
+            className="w-full h-11 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-rose-700 bg-white text-[13px] font-extrabold text-rose-700 hover:bg-rose-50 transition cursor-pointer"
           >
-            <CheckCircle2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />{' '}
-            {leanMode ? `Xác nhận tất cả (${pendingReceiveCount})` : `Duyệt tất cả (${pendingReceiveCount})`}
+            <CheckCircle2 className="h-4 w-4" />
+            {leanMode
+              ? `Xác nhận tất cả ${pendingReceiveCount} đơn`
+              : `Duyệt tất cả ${pendingReceiveCount} đơn → Bếp`}
           </button>
         )}
       </div>
@@ -447,107 +476,101 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
             const totalQty = order.items.reduce((s, it) => s + Number(it.quantity || 0), 0);
 
             return (
-              <div
+              <article
                 key={order.id}
-                className={`rounded-2xl border p-4 sm:p-5 shadow-[0_2px_12px_rgba(15,23,42,0.04)] transition ${accentClass}`}
+                className={`rounded-2xl border p-3.5 shadow-xs transition ${
+                  order.status === 'cancelled'
+                    ? 'border-slate-200 bg-slate-50/70 opacity-75'
+                    : isUnapproved
+                      ? 'border-rose-300 bg-white'
+                      : isAtKitchen
+                        ? 'border-orange-300 bg-white'
+                        : isAtServe
+                          ? 'border-sky-300 bg-white'
+                          : 'border-slate-200 bg-white'
+                }`}
               >
-                {/* Header thanh thoát: Thứ tự (#1, #2...) • Bàn • Trạng thái */}
-                <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        title="Thứ tự gửi đơn"
-                        className={`inline-flex h-5 min-w-[24px] items-center justify-center rounded-md px-1.5 text-[11px] font-extrabold whitespace-nowrap ${
-                          isUnapproved
-                            ? 'bg-amber-400 text-slate-950'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        #{orderIdx + 1}
-                      </span>
-                      <span className="text-[15px] sm:text-base font-extrabold text-slate-900 whitespace-nowrap">
-                        {order.tableName}
-                      </span>
-                      {statusBadge}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-400">
-                      <span className="font-semibold text-slate-600">{order.orderCode}</span>
-                      <span>• {order.guestName}</span>
-                      <span className="whitespace-nowrap">• {formatDateTime(order.createdAt)}</span>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-base font-extrabold text-amber-700 whitespace-nowrap">
-                      {formatVnd(order.total)}
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      {totalQty} món
-                      {order.status === 'processing' && (
-                        <span className={`ml-1.5 font-semibold ${isOverdue ? 'text-rose-600' : 'text-slate-400'}`}>
-                          • <Clock className="inline h-3 w-3 -mt-0.5" /> {elapsed}p
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                {/* Row 1: #1 pill + Bàn + Status + Elapsed time */}
+                <div className="flex items-center gap-2">
+                  <span className="shrink-0 rounded-lg bg-amber-400 px-2 py-0.5 text-[13px] font-extrabold text-slate-950">
+                    #{orderIdx + 1}
+                  </span>
+                  <b className="text-base font-extrabold text-slate-900 truncate">
+                    {order.tableName}
+                  </b>
+                  {!isUnapproved && statusBadge}
+                  {order.status === 'processing' && (
+                    <span
+                      className={`ml-auto shrink-0 text-xs font-extrabold whitespace-nowrap ${
+                        isUnapproved || isOverdue ? 'text-rose-700' : 'text-slate-500'
+                      }`}
+                    >
+                      Chờ {elapsed} phút
+                    </span>
+                  )}
                 </div>
 
-                {/* Stepper gọn nhẹ */}
-                <div className="mt-2.5 flex items-center gap-1 overflow-x-auto pb-0.5 thin-scroll">
-                  {steps.map((s, idx) => {
-                    const done = order.status === 'completed' || (curIdx > -1 && idx < curIdx);
-                    const active = order.status === 'processing' && idx === curIdx;
-                    return (
-                      <React.Fragment key={s.id}>
-                        <div
-                          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold ${
-                            done
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : active
-                              ? 'bg-amber-100 text-amber-900 font-bold'
-                              : 'bg-slate-100/80 text-slate-400'
-                          }`}
-                        >
-                          {done && <CheckCircle2 className="inline h-3 w-3 mr-0.5 -mt-0.5" />}
-                          {s.name}
-                        </div>
-                        {idx < steps.length - 1 && <span className="text-slate-300 text-[10px]">›</span>}
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
-
-                {/* Danh sách món — thoáng, sạch, dễ đọc tên món */}
-                <div className="mt-2.5 divide-y divide-slate-100">
+                {/* Row 2: Prominent dish lines */}
+                <div className="mt-2.5 space-y-1.5">
                   {order.items.map((it, idx) => (
-                    <div key={idx} className="flex items-start gap-2.5 py-2 first:pt-1 last:pb-1">
-                      <span className="inline-flex h-6 min-w-[28px] shrink-0 items-center justify-center rounded-md bg-slate-100 text-xs font-extrabold text-slate-900 mt-0.5">
-                        {it.quantity}×
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm sm:text-[15px] font-bold text-slate-900 leading-snug">
-                          {it.name}
-                        </div>
+                    <div key={idx} className="flex items-baseline justify-between gap-2">
+                      <div className="min-w-0 text-[16px] sm:text-[17px] font-extrabold text-slate-900 leading-snug">
+                        {it.quantity}× {it.name}
                         {it.selectedOptions?.length ? (
-                          <div className="mt-0.5 text-[11px] text-slate-500">
-                            {it.selectedOptions.join(' • ')}
-                          </div>
+                          <span className="ml-1.5 text-xs font-semibold text-slate-500">
+                            {it.selectedOptions.join(', ')}
+                          </span>
                         ) : null}
                         {it.note && (
-                          <div className="mt-0.5 text-[11px] font-medium text-amber-800">
+                          <span className="block text-xs font-medium text-amber-800 mt-0.5">
                             Ghi chú: {it.note}
-                          </div>
+                          </span>
                         )}
                       </div>
-                      <span className="text-xs sm:text-[13px] font-semibold text-slate-500 shrink-0 whitespace-nowrap pt-0.5">
+                      <span className="shrink-0 text-[15px] font-extrabold text-amber-700 whitespace-nowrap">
                         {formatVnd(it.unitPrice * it.quantity)}
                       </span>
                     </div>
                   ))}
                 </div>
 
+                {/* Row 3: Compact metadata */}
+                <div className="mt-1.5 text-[11px] font-medium text-slate-500">
+                  {order.orderCode} · {order.guestName} · {formatDateTime(order.createdAt)}
+                </div>
+
                 {order.note && (
-                  <div className="mt-2 rounded-xl bg-amber-50/80 px-3 py-1.5 text-xs text-amber-900">
-                    <b>Ghi chú đơn:</b> {order.note}
+                  <div className="mt-2 rounded-xl bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900">
+                    <b>Ghi chú:</b> {order.note}
+                  </div>
+                )}
+
+                {/* 3-column underline progress bar (cho đơn đã duyệt) */}
+                {!isUnapproved && order.status !== 'cancelled' && steps.length > 0 && (
+                  <div
+                    className="mt-3 grid gap-1 text-center text-[11px] font-bold"
+                    style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}
+                  >
+                    {steps.map((s, idx) => {
+                      const done = order.status === 'completed' || (curIdx > -1 && idx < curIdx);
+                      const active = order.status === 'processing' && idx === curIdx;
+                      return (
+                        <span
+                          key={s.id}
+                          className={`py-1.5 border-b-4 truncate ${
+                            done
+                              ? 'border-emerald-700 text-emerald-700'
+                              : active
+                                ? s.id === 'kitchen'
+                                  ? 'border-orange-600 text-orange-800'
+                                  : 'border-amber-500 text-amber-800'
+                                : 'border-slate-200 text-slate-400'
+                          }`}
+                        >
+                          {done ? `✓ ${s.name}` : s.name}
+                        </span>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -593,31 +616,29 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                   </div>
                 )}
 
-                {/* Thanh hành động siêu gọn: 1 nút gom "Chỉnh sửa" + CHỈ ĐỂ LẠI 1 nút chính (Duyệt / Bếp xác nhận / Tính tiền) */}
-                <div className="mt-3.5 pt-3 border-t border-slate-200/80 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="mt-3 space-y-2">
+                  <div className="flex items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => setOpenActionsId(actionsOpen ? null : order.id)}
-                      className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                      className={`flex-1 h-11 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-xl border px-3 text-[13px] font-bold transition cursor-pointer ${
                         actionsOpen
                           ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-50'
                       }`}
                     >
-                      <SlidersHorizontal className="h-3.5 w-3.5" />
                       Chỉnh sửa
-                      <ChevronDown className={`h-3.5 w-3.5 transition-transform ${actionsOpen ? 'rotate-180' : ''}`} />
+                      <ChevronDown className={`h-4 w-4 transition-transform ${actionsOpen ? 'rotate-180' : ''}`} />
                     </button>
 
                     {order.status === 'processing' && canAct ? (
                       <button
                         onClick={() => handleAdvance(order, nextStep ? nextStep.name : 'Hoàn tất')}
-                        className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-extrabold text-white shadow-xs transition cursor-pointer ${
+                        className={`flex-[2] h-11 whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl px-3 text-[15px] font-extrabold text-white shadow-xs transition cursor-pointer ${
                           isUnapproved
                             ? 'bg-rose-600 hover:bg-rose-700'
                             : isAtKitchen
-                              ? 'bg-orange-600 hover:bg-orange-700'
+                              ? 'bg-orange-700 hover:bg-orange-800'
                               : isAtServe
                                 ? 'bg-sky-600 hover:bg-sky-700'
                                 : 'bg-slate-900 hover:bg-amber-600'
@@ -625,19 +646,18 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                       >
                         {isUnapproved
                           ? 'Xác nhận'
-                          : isAtKitchen && nextStep
-                            ? `Bếp xong: ${nextStep.name}`
+                          : isAtKitchen
+                            ? 'Bếp xác nhận xong →'
                             : isAtServe && nextStep
                               ? `Đã phục vụ: ${nextStep.name}`
                               : nextStep
                                 ? `Chuyển: ${nextStep.name}`
                                 : 'Hoàn tất đơn'}
-                        {!isUnapproved && <ArrowRight className="h-3.5 w-3.5" />}
                       </button>
                     ) : isReadyToPay && canPay ? (
                       <button
                         onClick={() => setPayingOrder(order)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs sm:text-sm font-extrabold text-white hover:bg-emerald-700 shadow-xs cursor-pointer"
+                        className="flex-[2] h-11 whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 text-[15px] font-extrabold text-white hover:bg-emerald-800 shadow-xs cursor-pointer"
                       >
                         <Banknote className="h-4 w-4" /> Tính tiền
                       </button>
@@ -731,7 +751,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                     </div>
                   )}
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>

@@ -784,70 +784,85 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                   : { label: 'Trống', cls: 'bg-emerald-100 text-emerald-800' };
 
           return (
-            <div
+            <article
               key={t.id}
               onClick={() => openTableModal(t)}
-              className={`rounded-xl sm:rounded-2xl border p-3 sm:p-4 shadow-xs transition hover:shadow-md cursor-pointer flex flex-col justify-between ${cardTone}`}
+              className={`min-h-[218px] rounded-2xl border p-3 sm:p-4 shadow-xs transition hover:shadow-md cursor-pointer flex flex-col gap-1 ${
+                hasPending
+                  ? 'border-2 border-rose-600 bg-rose-50'
+                  : cardTone
+              }`}
             >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[10px] font-bold text-slate-500 truncate">{t.code}</span>
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeMeta.cls}`}>
-                    {badgeMeta.label}
-                  </span>
-                </div>
-                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 truncate leading-tight">
+              <div className="flex items-center justify-between gap-1">
+                <b className="text-base font-extrabold text-slate-900 truncate leading-tight">
                   {formatTableTitle(t.name)}
-                </h3>
-                <div className="text-[10px] sm:text-xs text-slate-500 truncate">
-                  {t.area} • {t.capacity} chỗ
-                </div>
-
-                {hasPending && (
-                  <div
-                    className={`rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-extrabold ${
-                      isOverduePending
-                        ? 'bg-rose-600 text-white'
-                        : 'bg-amber-200/90 text-amber-950'
-                    }`}
-                  >
-                    <span>⏳ {pendingItemsCount} món chờ duyệt</span>
-                  </div>
-                )}
-
-                {hasOrders ? (
-                  <div className="mt-1.5 rounded-lg bg-white/95 border border-slate-200/80 px-2.5 py-1.5">
-                    <div className="flex items-center gap-1 text-[10px] text-slate-600">
-                      <UtensilsCrossed className="h-3 w-3 text-amber-600 shrink-0" />
-                      <span className="truncate">{activeOrders.length} đơn • {itemCount} món</span>
-                    </div>
-                    <div className="text-xs sm:text-sm font-extrabold text-amber-700 mt-0.5">
-                      {formatVnd(totalBill)}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="pt-1 text-[10px] text-slate-400">Chạm xem chi tiết</div>
-                )}
+                </b>
+                <span className={`shrink-0 text-[11px] font-extrabold ${
+                  hasPending
+                    ? 'text-rose-700'
+                    : waitingPay
+                      ? 'text-sky-700'
+                      : hasOrders || t.status === 'occupied'
+                        ? 'text-amber-800'
+                        : 'text-emerald-700'
+                }`}>
+                  {hasPending ? 'Quá hạn' : waitingPay ? 'Chưa thu' : hasOrders || t.status === 'occupied' ? 'Có khách' : 'Trống'}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-500 truncate">
+                {t.code} · {t.area} · {t.capacity} chỗ
               </div>
 
-              <div className="mt-2.5 pt-2 border-t border-slate-200/70 flex items-center justify-between gap-1.5">
+              {hasPending ? (
+                <div className="mt-1 space-y-0.5 flex-1">
+                  <div className="text-[13px] font-extrabold text-rose-700">
+                    {pendingItemsCount} món chờ duyệt
+                  </div>
+                  <div className="text-xs font-semibold text-rose-700">
+                    Chờ {pendingWaitMins} phút
+                  </div>
+                  <div className="text-xs text-slate-500 pt-0.5">
+                    {activeOrders.length} đơn · {itemCount} món
+                  </div>
+                  <div className="text-lg font-extrabold text-slate-900">
+                    {formatVnd(totalBill)}
+                  </div>
+                </div>
+              ) : hasOrders ? (
+                <div className="mt-1 space-y-0.5 flex-1">
+                  <div className="text-xs text-slate-500">
+                    {activeOrders.length} đơn · {itemCount} món
+                  </div>
+                  <div className="text-lg font-extrabold text-amber-700">
+                    {formatVnd(totalBill)}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                  Chạm để xem chi tiết
+                </div>
+              )}
+
+              {hasPending ? (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openTableModal(t);
+                  }}
+                  className="mt-auto h-11 w-full rounded-xl bg-rose-700 text-[13px] font-extrabold text-white hover:bg-rose-800 cursor-pointer"
+                >
+                  Duyệt món
+                </button>
+              ) : (
                 <button
                   onClick={(e) => openQr(t, e)}
-                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-slate-900 px-2 py-1.5 text-[10px] sm:text-[11px] font-bold text-white hover:bg-amber-600 cursor-pointer"
+                  aria-label={`Xem mã QR ${formatTableTitle(t.name)}`}
+                  className="mt-auto h-11 w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 text-[13px] font-bold text-white hover:bg-amber-600 cursor-pointer"
                 >
-                  <QrCode className="h-3 w-3" /> QR
+                  <QrCode className="h-4 w-4" /> Mã QR
                 </button>
-                {canManage && (
-                  <button
-                    onClick={(e) => deleteTable(t, e)}
-                    className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                    title="Xóa bàn"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            </div>
+              )}
+            </article>
           );
         })}
       </div>
