@@ -368,13 +368,13 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
             </button>
           ))}
         </div>
-        {canPerformStep(user.permissions, approvalStepId) && pendingReceiveCount >= 2 && (
+        {canPerformStep(user.permissions, approvalStepId) && pendingReceiveCount >= 2 && (filter === 'pending' || filter === 'all') && (
           <button
             onClick={handleApproveAll}
-            className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-extrabold text-slate-950 hover:bg-amber-300 shadow-xs cursor-pointer"
+            className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-extrabold text-slate-950 hover:bg-amber-300 shadow-xs cursor-pointer whitespace-nowrap"
           >
             <CheckCircle2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />{' '}
-            {leanMode ? `Xác nhận tất cả (${pendingReceiveCount})` : `Duyệt tất cả (${pendingReceiveCount}) → Bếp`}
+            {leanMode ? `Xác nhận tất cả (${pendingReceiveCount})` : `Duyệt tất cả (${pendingReceiveCount})`}
           </button>
         )}
       </div>
@@ -472,10 +472,8 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                     </div>
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-400">
                       <span className="font-semibold text-slate-600">{order.orderCode}</span>
-                      <span>•</span>
-                      <span>{order.guestName}</span>
-                      <span>•</span>
-                      <span>{formatDateTime(order.createdAt)}</span>
+                      <span>• {order.guestName}</span>
+                      <span className="whitespace-nowrap">• {formatDateTime(order.createdAt)}</span>
                     </div>
                   </div>
                   <div className="text-right shrink-0">
@@ -601,7 +599,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                     <button
                       type="button"
                       onClick={() => setOpenActionsId(actionsOpen ? null : order.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                      className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
                         actionsOpen
                           ? 'border-slate-900 bg-slate-900 text-white'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -615,7 +613,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                     {order.status === 'processing' && canAct ? (
                       <button
                         onClick={() => handleAdvance(order, nextStep ? nextStep.name : 'Hoàn tất')}
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-extrabold text-white shadow-xs transition cursor-pointer ${
+                        className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-extrabold text-white shadow-xs transition cursor-pointer ${
                           isUnapproved
                             ? 'bg-rose-600 hover:bg-rose-700'
                             : isAtKitchen
@@ -628,13 +626,13 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                         {isUnapproved
                           ? 'Xác nhận'
                           : isAtKitchen && nextStep
-                            ? `Bếp xác nhận → ${nextStep.name}`
+                            ? `Bếp xong: ${nextStep.name}`
                             : isAtServe && nextStep
-                              ? `Đã phục vụ → ${nextStep.name}`
+                              ? `Đã phục vụ: ${nextStep.name}`
                               : nextStep
                                 ? `Chuyển: ${nextStep.name}`
                                 : 'Hoàn tất đơn'}
-                        {!isUnapproved && <ArrowRight className="h-4 w-4" />}
+                        {!isUnapproved && <ArrowRight className="h-3.5 w-3.5" />}
                       </button>
                     ) : isReadyToPay && canPay ? (
                       <button

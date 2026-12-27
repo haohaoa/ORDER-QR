@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
@@ -82,6 +82,13 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
   const { theme, toggleTheme } = useTheme();
+  const mainRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [activeTab]);
 
   const isManagerOrAdmin = Boolean(user.permissions.manageGeneral || user.permissions.adminAccounts || user.isSuperAdmin);
   const storeFeatures = Array.isArray(user.storeFeatures) ? user.storeFeatures : null;
@@ -269,7 +276,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </header>
 
         {/* Scrollable view body — chừa đủ khoảng trống đáy để thanh công cụ mobile không bao giờ đè lên nội dung cuối */}
-        <main className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 lg:p-6 pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-8 thin-scroll">
+        <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 lg:p-6 pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-8 thin-scroll">
           {children}
         </main>
 

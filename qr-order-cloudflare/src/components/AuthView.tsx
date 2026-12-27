@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, Eye, EyeOff, User as UserIcon } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Lock, User as UserIcon } from 'lucide-react';
 import { apiRequest, setSavedToken } from '../services/api';
 import type { User } from '../types';
 import { useDialog } from './AppDialogProvider';
@@ -45,7 +45,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, onBackToGuest }) 
             <BrandLogo className="h-10 w-10 rounded-xl shadow-sm" />
             <div className="min-w-0">
               <h1 className="text-lg font-extrabold text-slate-900 leading-tight">OrderQR</h1>
-              <p className="truncate text-xs text-slate-500">Quản trị Nhân viên &amp; Chủ quán</p>
+              <p className="truncate text-xs text-slate-500">Đăng nhập quản trị</p>
             </div>
           </div>
           <button
@@ -76,6 +76,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, onBackToGuest }) 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">Mật khẩu</label>
             <div className="relative">
+              <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
                 type={showPass ? 'text' : 'password'}
                 required
@@ -83,10 +84,11 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, onBackToGuest }) 
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Nhập mật khẩu"
-                className="w-full rounded-xl border border-slate-300 px-3.5 pr-10 py-2.5 text-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
+                className="w-full rounded-xl border border-slate-300 pl-10 pr-10 py-2.5 text-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
               />
               <button
                 type="button"
+                aria-label={showPass ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                 onClick={() => setShowPass((s) => !s)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
               >

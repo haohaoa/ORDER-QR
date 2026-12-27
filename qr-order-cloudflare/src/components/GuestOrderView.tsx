@@ -1036,7 +1036,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                 transition: { duration: 0.2, ease: [0.4, 0, 1, 1] },
               }}
               transition={{ type: 'spring', stiffness: 400, damping: 27, mass: 0.82 }}
-              className="relative z-10 flex max-h-[82vh] h-[min(640px,82vh)] w-full max-w-md flex-col overflow-hidden bg-white shadow-[0_24px_64px_rgba(15,23,42,0.3)] border border-slate-200/80"
+              className="relative z-10 flex max-h-[82vh] w-full max-w-md flex-col overflow-hidden bg-white shadow-[0_24px_64px_rgba(15,23,42,0.3)] border border-slate-200/80"
             >
               <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
                 <div>
@@ -1058,6 +1058,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                   )}
                   <button
                     onClick={() => setCartOpen(false)}
+                    aria-label="Đóng giỏ hàng"
                     className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
                   >
                     <X className="h-5 w-5" />
@@ -1127,6 +1128,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                           </div>
                           <div className="flex flex-col items-center gap-1 shrink-0">
                             <button
+                              aria-label={`Tăng số lượng ${c.item.name}`}
                               onClick={() => updateQty(c.key, 1)}
                               className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-white hover:bg-amber-600 cursor-pointer"
                             >
@@ -1134,6 +1136,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                             </button>
                             <span className="text-xs font-extrabold text-slate-900">{c.quantity}</span>
                             <button
+                              aria-label={c.quantity === 1 ? `Xóa ${c.item.name}` : `Giảm số lượng ${c.item.name}`}
                               onClick={() => updateQty(c.key, -1)}
                               className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-rose-50 cursor-pointer"
                             >
@@ -1160,12 +1163,12 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                         value={orderNote}
                         onChange={(e) => setOrderNote(e.target.value)}
                         placeholder="Ghi chú chung cho đơn hàng (ít cay, mang ra cùng lúc...)"
-                        className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-amber-500 focus:outline-none"
+                        className="w-full resize-none rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-amber-500 focus:outline-none"
                       />
                     </div>
                   </div>
 
-                  <div className="border-t border-slate-200 p-5 bg-slate-50">
+                  <div className="border-t border-slate-200 p-4 sm:p-5 bg-slate-50">
                     <div className="flex items-center justify-between mb-3">
                       <span className="text-sm font-medium text-slate-600">Tổng thanh toán</span>
                       <span className="text-xl font-extrabold text-amber-700">
@@ -1175,7 +1178,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                     <button
                       disabled={submitting}
                       onClick={submitOrder}
-                      className="w-full rounded-xl bg-slate-900 py-3.5 text-sm font-bold text-white hover:bg-amber-600 disabled:opacity-60 transition cursor-pointer"
+                      className="w-full rounded-xl bg-amber-400 py-3.5 text-sm font-extrabold text-slate-950 hover:bg-amber-300 shadow-sm disabled:opacity-60 transition cursor-pointer"
                     >
                       {submitting ? 'Đang gửi đơn xuống bếp...' : 'Xác nhận Gửi Đơn hàng'}
                     </button>
