@@ -22,8 +22,10 @@ import {
   X,
 } from 'lucide-react';
 import type { AppTab, User } from '../types';
-import { formatTimeShort, getUserRoleLabel } from '../utils/format';
+import { apiRequest } from '../services/api';
+import { formatTimeShort, formatVnd, getUserRoleLabel } from '../utils/format';
 import { useTheme } from '../utils/theme';
+import { useDialog } from './AppDialogProvider';
 import { BrandLogo } from './BrandLogo';
 
 interface NavItem {
@@ -63,6 +65,7 @@ interface AppShellProps {
   bellEnabled: boolean;
   onToggleBell: () => void;
   storeName: string;
+  onUserUpdated?: (user: User) => void;
   children: React.ReactNode;
 }
 
@@ -78,11 +81,47 @@ export const AppShell: React.FC<AppShellProps> = ({
   bellEnabled,
   onToggleBell,
   storeName,
+  onUserUpdated,
   children,
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [shiftBusy, setShiftBusy] = useState(false);
   const { theme, toggleTheme } = useTheme();
+  const { confirm, toast } = useDialog();
   const mainRef = useRef<HTMLElement | null>(null);
+
+  const isStaffOnly = !user.isSuperAdmin && !user.permissions.manageGeneral && !user.permissions.adminAccounts;
+
+  const handleCheckIn = async () => {
+    setShiftBusy(true);
+    const res = await apiRequest<{ user?: User }>('checkInShift', {});
+    setShiftBusy(false);
+    if (!res.ok) {
+      toast(res.error || 'Không thể check-in ca làm', 'error');
+      return;
+    }
+    if (res.user && onUserUpdated) onUserUpdated(res.user);
+    toast('Đã Check-in vào ca! Bắt đầu nhận thông báo đơn hàng.', 'success');
+  };
+
+  const handleCheckOut = async () => {
+    const ok = await confirm(
+      'Xác nhận tan ca (Check-out)?',
+      'Khi tan ca, hệ thống sẽ chốt giờ làm, tự tính tiền theo lương giờ và tạm tắt thông báo đẩy cho bạn.',
+      { confirmText: 'Tan ca ngay', cancelText: 'Ở lại ca' }
+    );
+    if (!ok) return;
+    setShiftBusy(true);
+    const res = await apiRequest<{ user?: User; durationMinutes?: number; earnedAmount?: number }>('checkOutShift', {});
+    setShiftBusy(false);
+    if (!res.ok) {
+      toast(res.error || 'Không thể check-out', 'error');
+      return;
+    }
+    if (res.user && onUserUpdated) onUserUpdated(res.user);
+    const hrs = ((res.durationMinutes || 0) / 60).toFixed(1);
+    toast(`Đã tan ca! Làm ${hrs} giờ • Tạm tính ${formatVnd(res.earnedAmount || 0)}`, 'success');
+  };
 
   useEffect(() => {
     if (mainRef.current) {
@@ -272,6 +311,42 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {/* Scrollable view body — chừa đủ khoảng trống đáy để thanh công cụ mobile không bao giờ đè lên nội dung cuối */}
         <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 lg:p-6 pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-8 thin-scroll">
+          {isStaffOnly && (
+            user.isOnShift ? (
+              <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500 animate-pulse" />
+                  <div className="min-w-0">
+                    <span className="font-extrabold text-emerald-900">Đang trong ca</span>
+                    <span className="hidden sm:inline text-emerald-700 ml-1.5">• Đang nhận thông báo đơn</span>
+                  </div>
+                </div>
+                <button
+                  disabled={shiftBusy}
+                  onClick={() => void handleCheckOut()}
+                  className="shrink-0 h-9 rounded-xl border border-rose-300 bg-white px-3 text-xs font-extrabold text-rose-700 hover:bg-rose-50 disabled:opacity-60 cursor-pointer"
+                >
+                  {shiftBusy ? 'Đang lưu...' : 'Tan ca'}
+                </button>
+              </div>
+            ) : (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs">
+                <div className="min-w-0">
+                  <div className="font-extrabold text-amber-950">Bạn đang ngoài ca — Chưa nhận thông báo</div>
+                  <div className="text-[11px] text-amber-800 mt-0.5">
+                    Bấm Check-in để bắt đầu tính giờ làm &amp; nhận đơn mới.
+                  </div>
+                </div>
+                <button
+                  disabled={shiftBusy}
+                  onClick={() => void handleCheckIn()}
+                  className="shrink-0 h-9 rounded-xl bg-emerald-600 px-3.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer shadow-xs"
+                >
+                  {shiftBusy ? 'Đang vào ca...' : 'Check-in vào ca'}
+                </button>
+              </div>
+            )
+          )}
           {children}
         </main>
 

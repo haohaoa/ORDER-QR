@@ -115,6 +115,9 @@ async function ensureMultiTenantSchema(env: Env): Promise<void> {
       "ALTER TABLE Stores ADD COLUMN workflowPreset TEXT DEFAULT 'standard'",
       "ALTER TABLE Users ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
       'ALTER TABLE Users ADD COLUMN isSuperAdmin INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE Users ADD COLUMN isOnShift INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE Users ADD COLUMN hourlyRate REAL NOT NULL DEFAULT 0',
+      "ALTER TABLE Users ADD COLUMN lastCheckInAt TEXT DEFAULT ''",
       "ALTER TABLE Tables ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
       "ALTER TABLE MenuCategories ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
       "ALTER TABLE MenuItems ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
@@ -128,6 +131,20 @@ async function ensureMultiTenantSchema(env: Env): Promise<void> {
     for (const sql of alterStmts) {
       await env.DB.prepare(sql).run().catch(() => null);
     }
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS AttendanceLogs (
+        id TEXT PRIMARY KEY,
+        userId TEXT NOT NULL,
+        storeId TEXT NOT NULL,
+        checkInAt TEXT NOT NULL,
+        checkOutAt TEXT DEFAULT '',
+        durationMinutes INTEGER NOT NULL DEFAULT 0,
+        hourlyRate REAL NOT NULL DEFAULT 0,
+        earnedAmount REAL NOT NULL DEFAULT 0,
+        note TEXT DEFAULT '',
+        updatedAt TEXT NOT NULL
+      )`
+    ).run();
     const now = nowIso();
     await env.DB.prepare(
       "INSERT OR IGNORE INTO Stores (id, slug, name, ownerName, ownerPhone, status, plan, expiresAt, createdAt, updatedAt) VALUES (?, 'default', 'OrderQR Bistro', 'Chủ hệ thống', '', 'active', 'pro', '', ?, ?)"
@@ -334,6 +351,9 @@ interface HydratedUser {
   isSuperAdmin: boolean;
   storeFeatures?: string[];
   storeWorkflowPreset?: string;
+  isOnShift: boolean;
+  hourlyRate: number;
+  lastCheckInAt: string;
   permissions: { steps: string[]; manageGeneral: boolean; adminAccounts: boolean };
   createdAt: string;
   updatedAt: string;
@@ -359,6 +379,9 @@ async function hydrateUser(env: Env, u: JsonObj): Promise<HydratedUser> {
     isSuperAdmin,
     storeFeatures: isSuperAdmin ? [...DEFAULT_STORE_FEATURES, 'workflows', 'documents', 'quota', 'stores'] : parseStoreFeatures(storeRow?.featuresJson),
     storeWorkflowPreset: storeRow?.workflowPreset || 'standard',
+    isOnShift: toBool(u.isOnShift),
+    hourlyRate: Math.max(0, Number(u.hourlyRate || 0)),
+    lastCheckInAt: String(u.lastCheckInAt || ''),
     permissions: {
       steps: results.map((r) => String(r.stepId)),
       manageGeneral: toBool(u.permManageGeneral),
@@ -389,6 +412,9 @@ async function getAllUsersHydrated(env: Env, storeId = DEFAULT_STORE_ID): Promis
     rolePreset: String(u.rolePreset || 'kitchen'),
     storeId: String(u.storeId || DEFAULT_STORE_ID),
     isSuperAdmin: toBool(u.isSuperAdmin) || String(u.email).toLowerCase() === 'admin',
+    isOnShift: toBool(u.isOnShift),
+    hourlyRate: Math.max(0, Number(u.hourlyRate || 0)),
+    lastCheckInAt: String(u.lastCheckInAt || ''),
     permissions: {
       steps: stepMap.get(String(u.id)) || [],
       manageGeneral: toBool(u.permManageGeneral),
@@ -771,7 +797,7 @@ async function broadcastWebPush(
   if (!results.length) return 0;
 
   let usersMap: Map<string, HydratedUser> | null = null;
-  if (requiredStepId) {
+  if (kind !== 'report') {
     const users = await getAllUsersHydrated(env, storeId);
     usersMap = new Map(users.map((u) => [u.id, u]));
   }
@@ -781,10 +807,15 @@ async function broadcastWebPush(
     if (kind === 'step' && !toBool(sub.notifyStep)) return false;
     if (kind === 'issue' && !toBool(sub.notifyIssue)) return false;
     if (kind === 'report' && !toBool(sub.notifyReport)) return false;
-    if (requiredStepId && sub.userId && usersMap) {
+    if (sub.userId && usersMap) {
       const u = usersMap.get(sub.userId);
       if (!u || u.status !== 'active') return false;
-      return u.permissions.manageGeneral || u.permissions.adminAccounts || u.permissions.steps.includes(requiredStepId);
+      const isManager = u.permissions.manageGeneral || u.permissions.adminAccounts || u.isSuperAdmin;
+      // Nhân viên (không phải chủ quán/quản lý): CHỈ nhận thông báo đẩy khi ĐÃ CHECK-IN VÀO CA (isOnShift = true)!
+      if (!isManager && !u.isOnShift) return false;
+      if (requiredStepId) {
+        return isManager || u.permissions.steps.includes(requiredStepId);
+      }
     }
     return true;
   });
@@ -1633,12 +1664,14 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const dup = await env.DB.prepare('SELECT id FROM Users WHERE lower(email) = ?').bind(email).first();
       if (dup) return { ok: false, error: `Tài khoản "${email}" đã tồn tại trên hệ thống. Vui lòng chọn tên khác.` };
       const perms = (payload.permissions as { steps?: string[]; manageGeneral?: boolean; adminAccounts?: boolean }) || {};
+      const hourlyRate = Math.max(0, Number(payload.hourlyRate || 0));
       const stmts: D1PreparedStatement[] = [
-        env.DB.prepare('INSERT INTO Users (id, email, fullName, department, passwordHash, status, rolePreset, permManageGeneral, permAdminAccounts, storeId, isSuperAdmin, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)')
-          .bind(id, email, String(payload.fullName || ''), String(payload.department || 'Nhân viên'), await hashPassword(env, String(payload.password || 'Staff@123')), String(payload.status || 'active'), String(payload.rolePreset || 'kitchen'), perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, sid, now, now),
+        env.DB.prepare('INSERT INTO Users (id, email, fullName, department, passwordHash, status, rolePreset, permManageGeneral, permAdminAccounts, storeId, isSuperAdmin, isOnShift, hourlyRate, lastCheckInAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)')
+          .bind(id, email, String(payload.fullName || ''), String(payload.department || 'Nhân viên'), await hashPassword(env, String(payload.password || 'Staff@123')), String(payload.status || 'active'), String(payload.rolePreset || 'kitchen'), perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, sid, hourlyRate, '', now, now),
       ];
       for (const st of perms.steps || []) stmts.push(env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, st));
       await env.DB.batch(stmts);
+      await logAudit(env, user, 'USER_CREATE', 'user', id, `Tạo tài khoản ${String(payload.fullName || email)} (${hourlyRate > 0 ? formatVnd(hourlyRate) + '/giờ' : 'chưa đặt lương'})`, '', sid);
       return { ok: true, users: await getAllUsersHydrated(env, sid) };
     }
 
@@ -1648,9 +1681,10 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const perms = (payload.permissions as { steps?: string[]; manageGeneral?: boolean; adminAccounts?: boolean }) || {};
       const newPass = String(payload.password || payload.newPassword || '').trim();
       const newHash = newPass.length >= 6 ? await hashPassword(env, newPass) : null;
+      const hourlyRateVal = payload.hourlyRate !== undefined ? Math.max(0, Number(payload.hourlyRate || 0)) : null;
       const stmts: D1PreparedStatement[] = [
-        env.DB.prepare('UPDATE Users SET email = COALESCE(?, email), fullName = COALESCE(?, fullName), department = COALESCE(?, department), status = COALESCE(?, status), rolePreset = COALESCE(?, rolePreset), passwordHash = COALESCE(?, passwordHash), permManageGeneral = ?, permAdminAccounts = ?, updatedAt = ? WHERE id = ? AND storeId = ?')
-          .bind(payload.email ? String(payload.email).trim().toLowerCase() : null, payload.fullName || null, payload.department || null, payload.status || null, payload.rolePreset || null, newHash, perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, nowIso(), id, sid),
+        env.DB.prepare('UPDATE Users SET email = COALESCE(?, email), fullName = COALESCE(?, fullName), department = COALESCE(?, department), status = COALESCE(?, status), rolePreset = COALESCE(?, rolePreset), passwordHash = COALESCE(?, passwordHash), hourlyRate = COALESCE(?, hourlyRate), permManageGeneral = ?, permAdminAccounts = ?, updatedAt = ? WHERE id = ? AND storeId = ?')
+          .bind(payload.email ? String(payload.email).trim().toLowerCase() : null, payload.fullName || null, payload.department || null, payload.status || null, payload.rolePreset || null, newHash, hourlyRateVal, perms.manageGeneral ? 1 : 0, perms.adminAccounts ? 1 : 0, nowIso(), id, sid),
         env.DB.prepare('DELETE FROM UserStepPermissions WHERE userId = ?').bind(id),
       ];
       for (const st of perms.steps || []) stmts.push(env.DB.prepare('INSERT INTO UserStepPermissions (id, userId, stepId) VALUES (?, ?, ?)').bind(makeId('usp'), id, st));
@@ -1659,7 +1693,131 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         stmts.push(env.DB.prepare('DELETE FROM Sessions WHERE userId = ?').bind(id));
       }
       await env.DB.batch(stmts);
+      await logAudit(env, user, 'USER_UPDATE', 'user', id, `Cập nhật tài khoản / lương ${String(payload.fullName || id)}`, '', sid);
       return { ok: true, users: await getAllUsersHydrated(env, sid) };
+    }
+
+    case 'checkInShift': {
+      const now = nowIso();
+      const existingOpen = await env.DB.prepare(
+        "SELECT id FROM AttendanceLogs WHERE userId = ? AND storeId = ? AND (checkOutAt IS NULL OR checkOutAt = '') LIMIT 1"
+      ).bind(user.id, user.storeId).first<{ id: string }>();
+      if (!existingOpen) {
+        const logId = makeId('att');
+        await env.DB.batch([
+          env.DB.prepare(
+            'INSERT INTO AttendanceLogs (id, userId, storeId, checkInAt, checkOutAt, durationMinutes, hourlyRate, earnedAmount, note, updatedAt) VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?, ?)'
+          ).bind(logId, user.id, user.storeId, now, '', Number(user.hourlyRate || 0), String(payload.note || ''), now),
+          env.DB.prepare('UPDATE Users SET isOnShift = 1, lastCheckInAt = ?, updatedAt = ? WHERE id = ?').bind(now, now, user.id),
+        ]);
+      } else {
+        await env.DB.prepare('UPDATE Users SET isOnShift = 1, updatedAt = ? WHERE id = ?').bind(now, user.id).run();
+      }
+      await logAudit(env, user, 'SHIFT_CHECKIN', 'user', user.id, `${user.fullName} đã Check-in vào ca`, '', user.storeId);
+      const refreshed = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(user.id).first<JsonObj>();
+      return { ok: true, user: refreshed ? await hydrateUser(env, refreshed) : user };
+    }
+
+    case 'checkOutShift': {
+      const now = nowIso();
+      const openRow = await env.DB.prepare(
+        "SELECT * FROM AttendanceLogs WHERE userId = ? AND storeId = ? AND (checkOutAt IS NULL OR checkOutAt = '') ORDER BY checkInAt DESC LIMIT 1"
+      ).bind(user.id, user.storeId).first<JsonObj>();
+      let durationMinutes = 0;
+      let earnedAmount = 0;
+      if (openRow) {
+        const inMs = new Date(String(openRow.checkInAt)).getTime();
+        const outMs = new Date(now).getTime();
+        durationMinutes = Math.max(1, Math.round((outMs - inMs) / 60000));
+        const rate = Math.max(0, Number(openRow.hourlyRate || user.hourlyRate || 0));
+        earnedAmount = Math.round((durationMinutes / 60) * rate);
+        await env.DB.batch([
+          env.DB.prepare(
+            'UPDATE AttendanceLogs SET checkOutAt = ?, durationMinutes = ?, hourlyRate = ?, earnedAmount = ?, updatedAt = ? WHERE id = ?'
+          ).bind(now, durationMinutes, rate, earnedAmount, now, String(openRow.id)),
+          env.DB.prepare('UPDATE Users SET isOnShift = 0, updatedAt = ? WHERE id = ?').bind(now, user.id),
+        ]);
+      } else {
+        await env.DB.prepare('UPDATE Users SET isOnShift = 0, updatedAt = ? WHERE id = ?').bind(now, user.id).run();
+      }
+      await logAudit(
+        env,
+        user,
+        'SHIFT_CHECKOUT',
+        'user',
+        user.id,
+        `${user.fullName} tan ca (${durationMinutes} phút • ${formatVnd(earnedAmount)})`,
+        '',
+        user.storeId
+      );
+      const refreshed = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(user.id).first<JsonObj>();
+      return { ok: true, user: refreshed ? await hydrateUser(env, refreshed) : user, durationMinutes, earnedAmount };
+    }
+
+    case 'getAttendanceSummary': {
+      const month = String(payload.month || nowIso().slice(0, 7)); // YYYY-MM
+      const isManager = user.isSuperAdmin || user.permissions.adminAccounts || user.permissions.manageGeneral;
+      const targetStore = sid;
+      const likeMonth = `${month}%`;
+      const [logsRes, usersList] = await Promise.all([
+        isManager
+          ? env.DB.prepare('SELECT * FROM AttendanceLogs WHERE storeId = ? AND checkInAt LIKE ? ORDER BY checkInAt DESC LIMIT 500').bind(targetStore, likeMonth).all<JsonObj>()
+          : env.DB.prepare('SELECT * FROM AttendanceLogs WHERE storeId = ? AND userId = ? AND checkInAt LIKE ? ORDER BY checkInAt DESC LIMIT 200').bind(targetStore, user.id, likeMonth).all<JsonObj>(),
+        getAllUsersHydrated(env, targetStore),
+      ]);
+      const uMap = new Map(usersList.map((u) => [u.id, u]));
+      const logs = (logsRes.results || []).map((r) => {
+        const emp = uMap.get(String(r.userId));
+        return {
+          id: String(r.id),
+          userId: String(r.userId),
+          storeId: String(r.storeId),
+          checkInAt: String(r.checkInAt || ''),
+          checkOutAt: String(r.checkOutAt || ''),
+          durationMinutes: Number(r.durationMinutes || 0),
+          hourlyRate: Number(r.hourlyRate || emp?.hourlyRate || 0),
+          earnedAmount: Number(r.earnedAmount || 0),
+          note: String(r.note || ''),
+          updatedAt: String(r.updatedAt || ''),
+          fullName: emp?.fullName || 'Nhân viên',
+          email: emp?.email || '',
+        };
+      });
+      const summaryMap = new Map<string, { userId: string; fullName: string; email: string; isOnShift: boolean; hourlyRate: number; shifts: number; totalMinutes: number; totalEarned: number }>();
+      for (const emp of isManager ? usersList : usersList.filter((u) => u.id === user.id)) {
+        summaryMap.set(emp.id, {
+          userId: emp.id,
+          fullName: emp.fullName,
+          email: emp.email,
+          isOnShift: emp.isOnShift,
+          hourlyRate: emp.hourlyRate,
+          shifts: 0,
+          totalMinutes: 0,
+          totalEarned: 0,
+        });
+      }
+      for (const l of logs) {
+        const cur = summaryMap.get(l.userId) || {
+          userId: l.userId,
+          fullName: l.fullName,
+          email: l.email,
+          isOnShift: false,
+          hourlyRate: l.hourlyRate,
+          shifts: 0,
+          totalMinutes: 0,
+          totalEarned: 0,
+        };
+        cur.shifts += 1;
+        cur.totalMinutes += l.durationMinutes;
+        cur.totalEarned += l.earnedAmount;
+        summaryMap.set(l.userId, cur);
+      }
+      return {
+        ok: true,
+        month,
+        logs,
+        staffSummary: Array.from(summaryMap.values()),
+      };
     }
 
     case 'deleteUser': {

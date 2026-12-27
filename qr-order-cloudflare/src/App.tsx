@@ -688,6 +688,7 @@ const MainApp: React.FC = () => {
       bellEnabled={bellEnabled}
       onToggleBell={handleToggleBell}
       storeName={superStoreName || settings?.storeName || 'OrderQR'}
+      onUserUpdated={(updated) => setUser(updated)}
     >
       {showStoreBanner && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">

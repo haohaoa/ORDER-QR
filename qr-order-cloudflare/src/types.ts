@@ -17,9 +17,27 @@ export interface User {
   isSuperAdmin?: boolean;
   storeFeatures?: string[];
   storeWorkflowPreset?: string;
+  isOnShift?: boolean;
+  hourlyRate?: number;
+  lastCheckInAt?: string;
   permissions: UserPermissions;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AttendanceLog {
+  id: string;
+  userId: string;
+  storeId: string;
+  checkInAt: string;
+  checkOutAt: string;
+  durationMinutes: number;
+  hourlyRate: number;
+  earnedAmount: number;
+  note: string;
+  updatedAt: string;
+  fullName?: string;
+  email?: string;
 }
 
 export interface StoreItem {
