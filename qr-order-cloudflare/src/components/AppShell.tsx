@@ -47,6 +47,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'documents', label: 'Tài liệu & Hồ sơ', icon: FileText, requireAdminOrManager: true },
   { id: 'audit', label: 'Nhật ký hệ thống', icon: History, requireAdminOrManager: true },
   { id: 'accounts', label: 'Tài khoản & Quyền', icon: Shield, requireAccountAdmin: true },
+  { id: 'payroll', label: 'Chấm công & Lương', icon: Activity, requireAccountAdmin: true },
   { id: 'notifications', label: 'Thông báo điện thoại', icon: Bell },
   { id: 'stores', label: 'Quản lý Quán', icon: Store, requireSuperAdmin: true },
   { id: 'quota', label: 'Hạn mức', icon: Activity, requireGeneral: true },
@@ -139,7 +140,13 @@ export const AppShell: React.FC<AppShellProps> = ({
     // Với tài khoản quán (không phải Super Admin): chỉ hiện đúng 7 quyền mà Super Admin cấp (không cho sửa quy trình/hạn mức/tài liệu)
     if (!user.isSuperAdmin) {
       if (item.id === 'workflows' || item.id === 'documents' || item.id === 'quota' || item.id === 'stores') return false;
-      if (storeFeatures && item.id !== 'dashboard' && !storeFeatures.includes(item.id)) return false;
+      if (storeFeatures && item.id !== 'dashboard') {
+        const allowed =
+          item.id === 'payroll'
+            ? storeFeatures.includes('payroll') || storeFeatures.includes('accounts')
+            : storeFeatures.includes(item.id);
+        if (!allowed) return false;
+      }
     }
     return true;
   });
@@ -153,6 +160,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     documents: 'Tài liệu',
     audit: 'Nhật ký',
     accounts: 'Tài khoản',
+    payroll: 'Lương',
     notifications: 'Thông báo',
     stores: 'Các quán',
     quota: 'Hạn mức',

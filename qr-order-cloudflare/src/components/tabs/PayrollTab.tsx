@@ -1,0 +1,571 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Banknote,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Download,
+  RefreshCw,
+  Save,
+  Users,
+  X,
+} from 'lucide-react';
+import { apiRequest } from '../../services/api';
+import type { AttendanceLog, User } from '../../types';
+import { formatDateTime, formatVnd } from '../../utils/format';
+import { useDialog } from '../AppDialogProvider';
+
+interface PayrollStaffRow {
+  userId: string;
+  fullName: string;
+  email: string;
+  isOnShift: boolean;
+  hourlyRate: number;
+  shifts: number;
+  totalMinutes: number;
+  totalEarned: number;
+  bonus: number;
+  deduction: number;
+  finalAmount: number;
+  payStatus: 'paid' | 'unpaid';
+  paidAt: string;
+  payNote: string;
+}
+
+interface PayrollTabProps {
+  user: User;
+}
+
+export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
+  const { toast } = useDialog();
+  const isManager = Boolean(
+    user.isSuperAdmin || user.permissions.adminAccounts || user.permissions.manageGeneral
+  );
+
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [loading, setLoading] = useState(false);
+  const [payDay, setPayDay] = useState(5);
+  const [payrollNote, setPayrollNote] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [staffSummary, setStaffSummary] = useState<PayrollStaffRow[]>([]);
+  const [logs, setLogs] = useState<AttendanceLog[]>([]);
+  const [viewMode, setViewMode] = useState<'summary' | 'logs'>('summary');
+
+  // Modal chốt lương / thưởng / khấu trừ
+  const [paying, setPaying] = useState<{
+    row: PayrollStaffRow;
+    bonus: number;
+    deduction: number;
+    note: string;
+  } | null>(null);
+
+  const loadData = async (m = month) => {
+    setLoading(true);
+    const res = await apiRequest<{
+      payDay?: number;
+      payrollNote?: string;
+      staffSummary?: PayrollStaffRow[];
+      logs?: AttendanceLog[];
+    }>('getAttendanceSummary', { month: m });
+    setLoading(false);
+    if (!res.ok) {
+      toast(res.error || 'Không tải được dữ liệu chấm công & lương', 'error');
+      return;
+    }
+    if (typeof res.payDay === 'number') setPayDay(res.payDay);
+    if (typeof res.payrollNote === 'string') setPayrollNote(res.payrollNote);
+    setStaffSummary(res.staffSummary || []);
+    setLogs(res.logs || []);
+  };
+
+  useEffect(() => {
+    void loadData(month);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [month]);
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    const res = await apiRequest('savePayrollSettings', { payDay, payrollNote });
+    setSavingSettings(false);
+    if (!res.ok) {
+      toast(res.error || 'Không lưu được cài đặt trả lương', 'error');
+      return;
+    }
+    toast(`Đã lưu ngày trả lương: ngày ${payDay} hàng tháng!`, 'success');
+  };
+
+  const handleConfirmPay = async (e: React.FormEvent, status: 'paid' | 'unpaid') => {
+    e.preventDefault();
+    if (!paying) return;
+    const finalAmount = Math.max(0, paying.row.totalEarned + paying.bonus - paying.deduction);
+    const res = await apiRequest('markPayrollPaid', {
+      userId: paying.row.userId,
+      month,
+      baseAmount: paying.row.totalEarned,
+      bonus: paying.bonus,
+      deduction: paying.deduction,
+      status,
+      note: paying.note,
+    });
+    if (!res.ok) {
+      toast(res.error || 'Không thể cập nhật trạng thái trả lương', 'error');
+      return;
+    }
+    toast(
+      status === 'paid'
+        ? `Đã chốt trả lương cho ${paying.row.fullName} (${formatVnd(finalAmount)})!`
+        : `Đã chuyển ${paying.row.fullName} về chưa trả.`,
+      'success'
+    );
+    setPaying(null);
+    void loadData(month);
+  };
+
+  const exportCsv = () => {
+    const header = [
+      'Nhân viên',
+      'Tài khoản',
+      'Số ca',
+      'Tổng giờ',
+      'Lương/giờ',
+      'Lương giờ làm',
+      'Thưởng',
+      'Khấu trừ',
+      'Thực nhận',
+      'Trạng thái',
+      'Ghi chú',
+    ];
+    const rows = staffSummary.map((r) => [
+      `"${r.fullName.replace(/"/g, '""')}"`,
+      r.email,
+      r.shifts,
+      (r.totalMinutes / 60).toFixed(2),
+      r.hourlyRate,
+      r.totalEarned,
+      r.bonus,
+      r.deduction,
+      r.finalAmount,
+      r.payStatus === 'paid' ? 'Đã trả' : 'Chưa trả',
+      `"${(r.payNote || '').replace(/"/g, '""')}"`,
+    ]);
+    const csv = '\uFEFF' + [header.join(','), ...rows.map((x) => x.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bang-luong-${month}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const totals = useMemo(() => {
+    const onShift = staffSummary.filter((s) => s.isOnShift).length;
+    const totalMinutes = staffSummary.reduce((s, r) => s + r.totalMinutes, 0);
+    const totalPayroll = staffSummary.reduce((s, r) => s + r.finalAmount, 0);
+    const paidCount = staffSummary.filter((s) => s.payStatus === 'paid').length;
+    return { onShift, totalMinutes, totalPayroll, paidCount };
+  }, [staffSummary]);
+
+  return (
+    <div className="space-y-4">
+      {/* Header & Month Picker */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
+            Chấm công &amp; Tính lương
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Kỳ lương <b>{month}</b> • Ngày trả lương: <b>ngày {payDay} hàng tháng</b>
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="month"
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
+            className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-900"
+          />
+          <button
+            type="button"
+            onClick={() => void loadData(month)}
+            disabled={loading}
+            className="h-10 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-amber-600' : ''}`} />
+            Làm mới
+          </button>
+          <button
+            type="button"
+            onClick={exportCsv}
+            className="h-10 inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-bold text-white hover:bg-amber-600 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" /> Xuất Excel
+          </button>
+        </div>
+      </div>
+
+      {/* 4 KPI Summary Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+            <span>Nhân sự</span>
+            <Users className="h-4 w-4 text-slate-400" />
+          </div>
+          <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
+            {staffSummary.length}
+          </div>
+          <div className="text-[11px] font-semibold text-emerald-700 mt-0.5">
+            {totals.onShift} đang trong ca
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+            <span>Tổng giờ làm</span>
+            <Clock className="h-4 w-4 text-amber-500" />
+          </div>
+          <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
+            {(totals.totalMinutes / 60).toFixed(1)}h
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {logs.length} lượt chấm công
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+            <span>Quỹ lương tháng</span>
+            <Banknote className="h-4 w-4 text-emerald-600" />
+          </div>
+          <div className="text-lg sm:text-xl font-black text-amber-700 mt-1">
+            {formatVnd(totals.totalPayroll)}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {totals.paidCount}/{staffSummary.length} đã trả lương
+          </div>
+        </div>
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold text-amber-800">
+            <span>Ngày trả lương</span>
+            <Calendar className="h-4 w-4 text-amber-600" />
+          </div>
+          <div className="text-xl sm:text-2xl font-black text-amber-950 mt-1">
+            Ngày {payDay}
+          </div>
+          <div className="text-[11px] text-amber-800 mt-0.5 truncate">
+            Hàng tháng
+          </div>
+        </div>
+      </div>
+
+      {/* Cài đặt ngày trả lương (Chỉ chủ quán / quản lý) */}
+      {isManager && (
+        <form
+          onSubmit={handleSaveSettings}
+          className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs flex flex-col sm:flex-row sm:items-end gap-3"
+        >
+          <div className="w-full sm:w-44">
+            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+              Ngày trả lương hàng tháng (1–31)
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={31}
+              value={payDay}
+              onChange={(e) => setPayDay(Math.min(31, Math.max(1, Number(e.target.value || 1))))}
+              className="w-full h-10 rounded-xl border border-slate-300 px-3 text-sm font-extrabold text-slate-900"
+            />
+          </div>
+          <div className="flex-1">
+            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+              Ghi chú / Chính sách lương quán
+            </label>
+            <input
+              value={payrollNote}
+              onChange={(e) => setPayrollNote(e.target.value)}
+              placeholder="VD: Chốt công cuối tháng, chuyển khoản ngày 5 hàng tháng..."
+              className="w-full h-10 rounded-xl border border-slate-300 px-3 text-sm"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={savingSettings}
+            className="h-10 shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-4 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-60 cursor-pointer"
+          >
+            <Save className="h-4 w-4" />
+            {savingSettings ? 'Đang lưu...' : 'Lưu cài đặt'}
+          </button>
+        </form>
+      )}
+
+      {/* Segmented Switch: Bảng lương / Lịch sử Check-in */}
+      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-slate-200 p-1 max-w-sm">
+        <button
+          type="button"
+          onClick={() => setViewMode('summary')}
+          className={`h-10 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+            viewMode === 'summary' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-700'
+          }`}
+        >
+          Bảng lương ({staffSummary.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('logs')}
+          className={`h-10 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+            viewMode === 'logs' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-700'
+          }`}
+        >
+          Lịch sử ca ({logs.length})
+        </button>
+      </div>
+
+      {/* View 1: Payroll Summary Table */}
+      {viewMode === 'summary' ? (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+          <div className="overflow-x-auto thin-scroll">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="px-4 py-3 font-bold">Nhân viên</th>
+                  <th className="px-3 py-3 font-bold text-right">Ca / Giờ</th>
+                  <th className="px-3 py-3 font-bold text-right">Lương giờ</th>
+                  <th className="px-3 py-3 font-bold text-right">Thưởng / Phạt</th>
+                  <th className="px-3 py-3 font-bold text-right">Thực nhận</th>
+                  <th className="px-3 py-3 font-bold">Trạng thái</th>
+                  {isManager && <th className="px-4 py-3 font-bold text-right">Thao tác</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {staffSummary.map((row) => (
+                  <tr key={row.userId} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3">
+                      <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            row.isOnShift ? 'bg-emerald-500' : 'bg-slate-300'
+                          }`}
+                        />
+                        {row.fullName}
+                      </div>
+                      <div className="text-[11px] text-slate-400">{row.email}</div>
+                    </td>
+                    <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <b className="text-slate-800">{(row.totalMinutes / 60).toFixed(1)}h</b>
+                      <div className="text-[10px] text-slate-400">{row.shifts} ca</div>
+                    </td>
+                    <td className="px-3 py-3 text-right whitespace-nowrap text-slate-600">
+                      {formatVnd(row.totalEarned)}
+                      <div className="text-[10px] text-slate-400">{formatVnd(row.hourlyRate)}/h</div>
+                    </td>
+                    <td className="px-3 py-3 text-right whitespace-nowrap">
+                      {row.bonus > 0 && <div className="text-emerald-700 font-bold">+{formatVnd(row.bonus)}</div>}
+                      {row.deduction > 0 && <div className="text-rose-600 font-bold">-{formatVnd(row.deduction)}</div>}
+                      {row.bonus === 0 && row.deduction === 0 && <span className="text-slate-300">—</span>}
+                    </td>
+                    <td className="px-3 py-3 text-right whitespace-nowrap text-sm font-black text-amber-700">
+                      {formatVnd(row.finalAmount)}
+                    </td>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      {row.payStatus === 'paid' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                          <CheckCircle2 className="h-3 w-3" /> Đã trả
+                        </span>
+                      ) : (
+                        <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                          Chưa trả
+                        </span>
+                      )}
+                    </td>
+                    {isManager && (
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <button
+                          onClick={() =>
+                            setPaying({
+                              row,
+                              bonus: row.bonus,
+                              deduction: row.deduction,
+                              note: row.payNote,
+                            })
+                          }
+                          className="rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-600 cursor-pointer"
+                        >
+                          {row.payStatus === 'paid' ? 'Xem / Sửa' : 'Chốt trả'}
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+                {staffSummary.length === 0 && (
+                  <tr>
+                    <td colSpan={isManager ? 7 : 6} className="px-4 py-8 text-center text-slate-400">
+                      {loading ? 'Đang tải bảng lương...' : 'Chưa có nhân viên nào.'}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        /* View 2: Check-in / Check-out History */
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+          <div className="overflow-x-auto thin-scroll">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="px-4 py-3 font-bold">Nhân viên</th>
+                  <th className="px-3 py-3 font-bold">Vào ca</th>
+                  <th className="px-3 py-3 font-bold">Tan ca</th>
+                  <th className="px-3 py-3 font-bold text-right">Thời lượng</th>
+                  <th className="px-4 py-3 font-bold text-right">Tiền công</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {logs.map((l) => (
+                  <tr key={l.id}>
+                    <td className="px-4 py-3">
+                      <div className="font-bold text-slate-900">{l.fullName || 'Nhân viên'}</div>
+                      <div className="text-[10px] text-slate-400">{l.email}</div>
+                    </td>
+                    <td className="px-3 py-3 whitespace-nowrap text-slate-700">
+                      {formatDateTime(l.checkInAt)}
+                    </td>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      {l.checkOutAt ? (
+                        <span className="text-slate-700">{formatDateTime(l.checkOutAt)}</span>
+                      ) : (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                          Đang làm
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-right whitespace-nowrap font-semibold text-slate-700">
+                      {l.durationMinutes > 0 ? `${(l.durationMinutes / 60).toFixed(1)}h` : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap font-extrabold text-amber-700">
+                      {l.earnedAmount > 0 ? formatVnd(l.earnedAmount) : '—'}
+                    </td>
+                  </tr>
+                ))}
+                {logs.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                      Chưa có lượt chấm công nào trong tháng {month}.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Chốt trả lương */}
+      {paying && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-sm">
+          <form
+            onSubmit={(e) => void handleConfirmPay(e, 'paid')}
+            className="w-full max-w-md rounded-3xl bg-white p-5 sm:p-6 shadow-2xl space-y-4 border border-slate-200"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase text-amber-700">
+                  Chốt lương tháng {month}
+                </div>
+                <h3 className="text-lg font-extrabold text-slate-900">{paying.row.fullName}</h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng"
+                onClick={() => setPaying(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-xs space-y-1">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Tổng giờ làm ({paying.row.shifts} ca)</span>
+                <b>{(paying.row.totalMinutes / 60).toFixed(1)} giờ</b>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Lương giờ làm</span>
+                <b>{formatVnd(paying.row.totalEarned)}</b>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Thưởng thêm (₫)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1000}
+                  value={paying.bonus}
+                  onChange={(e) => setPaying({ ...paying, bonus: Math.max(0, Number(e.target.value || 0)) })}
+                  className="w-full h-10 rounded-xl border border-slate-300 px-3 text-sm font-bold text-emerald-700"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Khấu trừ (₫)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1000}
+                  value={paying.deduction}
+                  onChange={(e) => setPaying({ ...paying, deduction: Math.max(0, Number(e.target.value || 0)) })}
+                  className="w-full h-10 rounded-xl border border-slate-300 px-3 text-sm font-bold text-rose-600"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Ghi chú trả lương</label>
+              <input
+                value={paying.note}
+                onChange={(e) => setPaying({ ...paying, note: e.target.value })}
+                placeholder="VD: Đã CK qua MB Bank, thưởng chuyên cần..."
+                className="w-full h-10 rounded-xl border border-slate-300 px-3 text-sm"
+              />
+            </div>
+
+            <div className="flex items-baseline justify-between rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3">
+              <span className="text-xs font-bold text-amber-900">Thực nhận</span>
+              <span className="text-xl font-black text-amber-800">
+                {formatVnd(Math.max(0, paying.row.totalEarned + paying.bonus - paying.deduction))}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {paying.row.payStatus === 'paid' ? (
+                <button
+                  type="button"
+                  onClick={(e) => void handleConfirmPay(e, 'unpaid')}
+                  className="h-11 rounded-xl border border-rose-300 bg-white text-xs font-bold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                >
+                  Đặt lại chưa trả
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPaying(null)}
+                  className="h-11 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Hủy
+                </button>
+              )}
+              <button
+                type="submit"
+                className="h-11 rounded-xl bg-emerald-600 text-xs font-extrabold text-white hover:bg-emerald-700 cursor-pointer shadow-xs"
+              >
+                Xác nhận đã trả lương
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

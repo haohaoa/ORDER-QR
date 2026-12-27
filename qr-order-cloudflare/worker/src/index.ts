@@ -145,6 +145,23 @@ async function ensureMultiTenantSchema(env: Env): Promise<void> {
         updatedAt TEXT NOT NULL
       )`
     ).run();
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS PayrollRecords (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        userId TEXT NOT NULL,
+        month TEXT NOT NULL,
+        baseAmount REAL NOT NULL DEFAULT 0,
+        bonus REAL NOT NULL DEFAULT 0,
+        deduction REAL NOT NULL DEFAULT 0,
+        finalAmount REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'paid',
+        paidAt TEXT DEFAULT '',
+        note TEXT DEFAULT '',
+        updatedAt TEXT NOT NULL,
+        UNIQUE(storeId, userId, month)
+      )`
+    ).run();
     const now = nowIso();
     await env.DB.prepare(
       "INSERT OR IGNORE INTO Stores (id, slug, name, ownerName, ownerPhone, status, plan, expiresAt, createdAt, updatedAt) VALUES (?, 'default', 'OrderQR Bistro', 'Chủ hệ thống', '', 'active', 'pro', '', ?, ?)"
@@ -1759,13 +1776,17 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const isManager = user.isSuperAdmin || user.permissions.adminAccounts || user.permissions.manageGeneral;
       const targetStore = sid;
       const likeMonth = `${month}%`;
-      const [logsRes, usersList] = await Promise.all([
+      const [logsRes, usersList, payRecordsRes, payDayRow, payNoteRow] = await Promise.all([
         isManager
           ? env.DB.prepare('SELECT * FROM AttendanceLogs WHERE storeId = ? AND checkInAt LIKE ? ORDER BY checkInAt DESC LIMIT 500').bind(targetStore, likeMonth).all<JsonObj>()
           : env.DB.prepare('SELECT * FROM AttendanceLogs WHERE storeId = ? AND userId = ? AND checkInAt LIKE ? ORDER BY checkInAt DESC LIMIT 200').bind(targetStore, user.id, likeMonth).all<JsonObj>(),
         getAllUsersHydrated(env, targetStore),
+        env.DB.prepare('SELECT * FROM PayrollRecords WHERE storeId = ? AND month = ?').bind(targetStore, month).all<JsonObj>().catch(() => ({ results: [] as JsonObj[] })),
+        env.DB.prepare('SELECT value FROM Settings WHERE key = ?').bind(storeKey(targetStore, 'payDay')).first<{ value: string }>().catch(() => null),
+        env.DB.prepare('SELECT value FROM Settings WHERE key = ?').bind(storeKey(targetStore, 'payrollNote')).first<{ value: string }>().catch(() => null),
       ]);
       const uMap = new Map(usersList.map((u) => [u.id, u]));
+      const pMap = new Map((payRecordsRes.results || []).map((r) => [String(r.userId), r]));
       const logs = (logsRes.results || []).map((r) => {
         const emp = uMap.get(String(r.userId));
         return {
@@ -1783,8 +1804,24 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           email: emp?.email || '',
         };
       });
-      const summaryMap = new Map<string, { userId: string; fullName: string; email: string; isOnShift: boolean; hourlyRate: number; shifts: number; totalMinutes: number; totalEarned: number }>();
+      const summaryMap = new Map<string, {
+        userId: string;
+        fullName: string;
+        email: string;
+        isOnShift: boolean;
+        hourlyRate: number;
+        shifts: number;
+        totalMinutes: number;
+        totalEarned: number;
+        bonus: number;
+        deduction: number;
+        finalAmount: number;
+        payStatus: 'paid' | 'unpaid';
+        paidAt: string;
+        payNote: string;
+      }>();
       for (const emp of isManager ? usersList : usersList.filter((u) => u.id === user.id)) {
+        const rec = pMap.get(emp.id);
         summaryMap.set(emp.id, {
           userId: emp.id,
           fullName: emp.fullName,
@@ -1794,30 +1831,84 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           shifts: 0,
           totalMinutes: 0,
           totalEarned: 0,
+          bonus: Number(rec?.bonus || 0),
+          deduction: Number(rec?.deduction || 0),
+          finalAmount: 0,
+          payStatus: rec && String(rec.status) === 'paid' ? 'paid' : 'unpaid',
+          paidAt: String(rec?.paidAt || ''),
+          payNote: String(rec?.note || ''),
         });
       }
       for (const l of logs) {
-        const cur = summaryMap.get(l.userId) || {
-          userId: l.userId,
-          fullName: l.fullName,
-          email: l.email,
-          isOnShift: false,
-          hourlyRate: l.hourlyRate,
-          shifts: 0,
-          totalMinutes: 0,
-          totalEarned: 0,
-        };
+        const cur = summaryMap.get(l.userId);
+        if (!cur) continue;
         cur.shifts += 1;
         cur.totalMinutes += l.durationMinutes;
         cur.totalEarned += l.earnedAmount;
-        summaryMap.set(l.userId, cur);
       }
+      const staffSummary = Array.from(summaryMap.values()).map((row) => ({
+        ...row,
+        finalAmount: Math.max(0, row.totalEarned + row.bonus - row.deduction),
+      }));
       return {
         ok: true,
         month,
+        payDay: Math.min(31, Math.max(1, Number(payDayRow?.value || 5))),
+        payrollNote: String(payNoteRow?.value || ''),
         logs,
-        staffSummary: Array.from(summaryMap.values()),
+        staffSummary,
       };
+    }
+
+    case 'savePayrollSettings': {
+      if (requireAdmin()) return requireAdmin()!;
+      const payDay = Math.min(31, Math.max(1, Math.floor(Number(payload.payDay || 5))));
+      const payrollNote = String(payload.payrollNote || '').trim();
+      await Promise.all([
+        setSetting(env, storeKey(sid, 'payDay'), String(payDay)),
+        setSetting(env, storeKey(sid, 'payrollNote'), payrollNote),
+      ]);
+      await logAudit(env, user, 'PAYROLL_SETTINGS_SAVE', 'settings', sid, `Cập nhật ngày trả lương: ngày ${payDay} hàng tháng`, '', sid);
+      return { ok: true, payDay, payrollNote };
+    }
+
+    case 'markPayrollPaid': {
+      if (requireAdmin()) return requireAdmin()!;
+      const empId = String(payload.userId || '');
+      const month = String(payload.month || nowIso().slice(0, 7));
+      const baseAmount = Math.max(0, Number(payload.baseAmount || 0));
+      const bonus = Math.max(0, Number(payload.bonus || 0));
+      const deduction = Math.max(0, Number(payload.deduction || 0));
+      const finalAmount = Math.max(0, baseAmount + bonus - deduction);
+      const status = String(payload.status || 'paid') === 'unpaid' ? 'unpaid' : 'paid';
+      const note = String(payload.note || '').trim();
+      const now = nowIso();
+      await env.DB.prepare(
+        `INSERT INTO PayrollRecords (id, storeId, userId, month, baseAmount, bonus, deduction, finalAmount, status, paidAt, note, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(storeId, userId, month) DO UPDATE SET
+           baseAmount = excluded.baseAmount,
+           bonus = excluded.bonus,
+           deduction = excluded.deduction,
+           finalAmount = excluded.finalAmount,
+           status = excluded.status,
+           paidAt = excluded.paidAt,
+           note = excluded.note,
+           updatedAt = excluded.updatedAt`
+      )
+        .bind(makeId('pay'), sid, empId, month, baseAmount, bonus, deduction, finalAmount, status, status === 'paid' ? now : '', note, now)
+        .run();
+      await logAudit(
+        env,
+        user,
+        status === 'paid' ? 'PAYROLL_MARK_PAID' : 'PAYROLL_MARK_UNPAID',
+        'payroll',
+        empId,
+        `${status === 'paid' ? 'Chốt trả lương' : 'Hủy trạng thái trả lương'} tháng ${month}: ${formatVnd(finalAmount)}`,
+        note,
+        sid
+      );
+      return { ok: true };
     }
 
     case 'deleteUser': {

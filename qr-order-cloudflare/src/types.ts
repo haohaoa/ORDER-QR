@@ -243,6 +243,7 @@ export type AppTab =
   | 'documents'
   | 'audit'
   | 'accounts'
+  | 'payroll'
   | 'notifications'
   | 'quota'
   | 'stores'

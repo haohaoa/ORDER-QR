@@ -17,6 +17,7 @@ import { DashboardTab } from './components/tabs/DashboardTab';
 import { DocumentsTab } from './components/tabs/DocumentsTab';
 import { MenuTab } from './components/tabs/MenuTab';
 import { OrdersTab } from './components/tabs/OrdersTab';
+import { PayrollTab } from './components/tabs/PayrollTab';
 import { TablesTab } from './components/tabs/TablesTab';
 import { PushNotificationsTab } from './components/tabs/PushNotificationsTab';
 import { QuotaTab } from './components/tabs/QuotaTab';
@@ -811,6 +812,9 @@ const MainApp: React.FC = () => {
               workflows={workflows}
               onRefresh={() => loadTab('accounts')}
             />
+          )}
+          {activeTab === 'payroll' && user.permissions.adminAccounts && (
+            <PayrollTab user={user} />
           )}
           {activeTab === 'notifications' && (
             <PushNotificationsTab
