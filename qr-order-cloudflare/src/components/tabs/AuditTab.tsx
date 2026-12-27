@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
-import { Download, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, Download, Search } from 'lucide-react';
+import { apiRequest } from '../../services/api';
 import type { AuditLog } from '../../types';
 import { exportAuditLogsExcel } from '../../utils/excel';
 import { formatDateTime } from '../../utils/format';
@@ -8,15 +9,54 @@ interface AuditTabProps {
   logs: AuditLog[];
 }
 
+const PAGE_SIZE = 10;
+
 export const AuditTab: React.FC<AuditTabProps> = ({ logs }) => {
   const [search, setSearch] = useState('');
   const [eventFilter, setEventFilter] = useState('all');
+  const [items, setItems] = useState<AuditLog[]>(() => logs.slice(0, PAGE_SIZE));
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(logs.length >= PAGE_SIZE);
+  const [total, setTotal] = useState<number | null>(null);
 
-  const eventTypes = useMemo(() => ['all', ...Array.from(new Set(logs.map((l) => l.eventType)))], [logs]);
+  useEffect(() => {
+    setItems((prev) => {
+      const seen = new Map<string, AuditLog>();
+      for (const l of logs) seen.set(l.id, l);
+      for (const l of prev) {
+        if (!seen.has(l.id)) seen.set(l.id, l);
+      }
+      const merged = Array.from(seen.values()).sort(
+        (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      );
+      return merged.slice(0, Math.max(PAGE_SIZE, prev.length));
+    });
+    if (logs.length < PAGE_SIZE) setHasMore(false);
+  }, [logs]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    const res = await apiRequest<{ auditLogs?: AuditLog[]; total?: number; hasMore?: boolean }>(
+      'loadAuditLogs',
+      { limit: PAGE_SIZE, offset: items.length }
+    );
+    setLoadingMore(false);
+    if (!res.ok || !Array.isArray(res.auditLogs)) return;
+    const more = res.auditLogs;
+    setItems((prev) => {
+      const existing = new Set(prev.map((x) => x.id));
+      return [...prev, ...more.filter((x) => !existing.has(x.id))];
+    });
+    if (typeof res.total === 'number') setTotal(res.total);
+    setHasMore(Boolean(res.hasMore));
+  };
+
+  const eventTypes = useMemo(() => ['all', ...Array.from(new Set(items.map((l) => l.eventType)))], [items]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return logs.filter((l) => {
+    return items.filter((l) => {
       if (eventFilter !== 'all' && l.eventType !== eventFilter) return false;
       if (!q) return true;
       return (
@@ -25,7 +65,7 @@ export const AuditTab: React.FC<AuditTabProps> = ({ logs }) => {
         l.targetId.toLowerCase().includes(q)
       );
     });
-  }, [logs, search, eventFilter]);
+  }, [items, search, eventFilter]);
 
   return (
     <div className="space-y-4">
@@ -98,6 +138,23 @@ export const AuditTab: React.FC<AuditTabProps> = ({ logs }) => {
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div className="flex flex-col items-center gap-1.5 pt-1">
+        <span className="text-[11px] font-medium text-slate-500">
+          Đang hiển thị {items.length}{total !== null ? ` / ${total}` : ''} nhật ký gần nhất
+        </span>
+        {hasMore && (
+          <button
+            type="button"
+            onClick={() => void handleLoadMore()}
+            disabled={loadingMore}
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-5 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60 transition cursor-pointer shadow-xs"
+          >
+            <ChevronDown className="h-4 w-4" />
+            {loadingMore ? 'Đang tải thêm...' : 'Tải thêm 10 nhật ký'}
+          </button>
+        )}
       </div>
     </div>
   );

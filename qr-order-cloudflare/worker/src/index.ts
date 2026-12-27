@@ -236,16 +236,18 @@ async function bumpOrdersVersion(env: Env, eventType: string, message: string, s
 
 async function logAudit(
   env: Env,
-  actor: { email?: string; fullName?: string } | null,
+  actor: { email?: string; fullName?: string; storeId?: string } | null,
   eventType: string,
   targetType: string,
   targetId: string,
   summary: string,
-  detailNote = ''
+  detailNote = '',
+  storeId?: string
 ): Promise<void> {
   try {
+    const resolvedStoreId = storeId || actor?.storeId || DEFAULT_STORE_ID;
     await env.DB.prepare(
-      'INSERT INTO AuditLogs (id, timestamp, actorEmail, actorName, eventType, targetType, targetId, summary, detailNote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO AuditLogs (id, timestamp, actorEmail, actorName, eventType, targetType, targetId, summary, detailNote, storeId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
       .bind(
         makeId('aud'),
@@ -256,7 +258,8 @@ async function logAudit(
         targetType,
         targetId,
         summary,
-        detailNote
+        detailNote,
+        resolvedStoreId
       )
       .run();
   } catch {
@@ -900,7 +903,7 @@ async function handleCreateOrder(
   }
   await env.DB.batch(stmts);
   await bumpOrdersVersion(env, 'new_order', `Đơn mới ${code} (${tableName})`, storeId);
-  await logAudit(env, { email: isGuest ? 'guest_qr' : user?.email, fullName: actorName }, 'ORDER_CREATE', 'order', orderId, `Tạo đơn ${code}`, `total=${total}`);
+  await logAudit(env, { email: isGuest ? 'guest_qr' : user?.email, fullName: actorName }, 'ORDER_CREATE', 'order', orderId, `Tạo đơn ${code} (${tableName})`, `total=${total}`, storeId);
 
   const hydrated: JsonObj = {
     id: orderId,
@@ -959,7 +962,7 @@ async function handleAdvanceOrder(env: Env, ctx: ExecutionContext, payload: Json
   }
   await env.DB.batch(stmts);
   await bumpOrdersVersion(env, 'update', `${isLast ? 'Hoàn tất ' : 'Cập nhật '}${String(order.orderCode)}`, orderStoreId);
-  await logAudit(env, user, 'ORDER_STEP_ADVANCE', 'order', String(order.id), `${order.orderCode} → ${nextStepId}`);
+  await logAudit(env, user, 'ORDER_STEP_ADVANCE', 'order', String(order.id), `${order.orderCode} → ${nextStepId}`, '', orderStoreId);
 
   const hydrated = await getOrderHydratedById(env, String(order.id));
   if (hydrated && !isLast) {
@@ -1002,7 +1005,7 @@ async function handleCancelOrder(env: Env, ctx: ExecutionContext, payload: JsonO
   }
 
   await bumpOrdersVersion(env, 'issue', `Hủy đơn ${String(order.orderCode)} (${reason})`, orderStoreId);
-  await logAudit(env, user, 'ORDER_CANCEL', 'order', String(order.id), `Hủy đơn ${order.orderCode}: ${reason}`);
+  await logAudit(env, user, 'ORDER_CANCEL', 'order', String(order.id), `Hủy đơn ${order.orderCode}: ${reason}`, '', orderStoreId);
   const hydrated = await getOrderHydratedById(env, String(order.id));
   if (hydrated) {
     ctx.waitUntil(
@@ -1258,7 +1261,10 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       } else if (tab === 'documents') {
         res.documents = (await env.DB.prepare('SELECT * FROM Documents WHERE storeId = ? ORDER BY createdAt DESC').bind(sid).all<JsonObj>()).results;
       } else if (tab === 'audit') {
-        res.auditLogs = (await env.DB.prepare('SELECT * FROM AuditLogs WHERE storeId = ? ORDER BY timestamp DESC LIMIT 500').bind(sid).all<JsonObj>()).results;
+        const { results } = await env.DB.prepare('SELECT * FROM AuditLogs WHERE storeId = ? ORDER BY timestamp DESC LIMIT 10').bind(sid).all<JsonObj>();
+        const cntRow = await env.DB.prepare('SELECT COUNT(*) AS c FROM AuditLogs WHERE storeId = ?').bind(sid).first<{ c: number }>();
+        res.auditLogs = results;
+        res.auditTotal = Number(cntRow?.c || results.length);
       } else if (tab === 'accounts') {
         if (requireAdmin()) return requireAdmin()!;
         res.users = await getAllUsersHydrated(env, sid);
@@ -1340,7 +1346,8 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const total = Math.max(0, subtotal - discount);
       stmts.push(env.DB.prepare('UPDATE Orders SET subtotal = ?, discount = ?, total = ?, updatedAt = ? WHERE id = ?').bind(subtotal, discount, total, nowIso(), orderId));
       await env.DB.batch(stmts);
-      await bumpOrdersVersion(env, 'update', `Sửa món đơn ${String(ord.orderCode)}`);
+      await bumpOrdersVersion(env, 'update', `Sửa món đơn ${String(ord.orderCode)}`, String(ord.storeId || sid));
+      await logAudit(env, user, 'ORDER_ITEMS_UPDATE', 'order', orderId, `Cập nhật món đơn ${String(ord.orderCode)} (tổng ${formatVnd(total)})`, '', String(ord.storeId || sid));
       const hydrated = await getOrderHydratedById(env, orderId);
       return { ok: true, order: hydrated };
     }
@@ -1364,7 +1371,8 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       await env.DB.prepare('UPDATE Orders SET paymentStatus = ?, paymentMethod = ?, updatedAt = ? WHERE id = ?')
         .bind(nextPayStatus, String(payload.paymentMethod || 'cash'), nowIso(), orderId)
         .run();
-      await bumpOrdersVersion(env, 'update', 'Cập nhật thanh toán');
+      await bumpOrdersVersion(env, 'update', 'Cập nhật thanh toán', sid);
+      await logAudit(env, user, 'ORDER_PAYMENT_UPDATE', 'order', orderId, `Cập nhật thanh toán đơn ${orderId}: ${nextPayStatus} (${String(payload.paymentMethod || 'cash')})`, '', sid);
       return { ok: true, order: await getOrderHydratedById(env, orderId) };
     }
 
@@ -1397,13 +1405,30 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         env.DB.prepare("UPDATE Tables SET status = 'available', activeOrderId = '', updatedAt = ? WHERE id = ?").bind(now, tableId),
       ]);
       await bumpOrdersVersion(env, 'update', 'Thanh toán & đóng bàn thành công');
-      await logAudit(env, user, 'TABLE_SETTLE', 'table', tableId, `Thanh toán & đóng bàn (${method})`);
+      await logAudit(env, user, 'TABLE_SETTLE', 'table', tableId, `Thanh toán & đóng bàn (${method})`, '', sid);
       return { ok: true };
+    }
+
+    case 'loadAuditLogs': {
+      const limit = Math.min(50, Math.max(1, Number(payload.limit || 10)));
+      const offset = Math.max(0, Number(payload.offset || 0));
+      const { results } = await env.DB.prepare(
+        'SELECT * FROM AuditLogs WHERE storeId = ? ORDER BY timestamp DESC LIMIT ? OFFSET ?'
+      ).bind(sid, limit, offset).all<JsonObj>();
+      const cntRow = await env.DB.prepare('SELECT COUNT(*) AS c FROM AuditLogs WHERE storeId = ?').bind(sid).first<{ c: number }>();
+      const total = Number(cntRow?.c || 0);
+      return {
+        ok: true,
+        auditLogs: results,
+        total,
+        hasMore: offset + results.length < total,
+      };
     }
 
     case 'saveTable': {
       if (requireGeneral()) return requireGeneral()!;
       const now = nowIso();
+      const isEdit = Boolean(payload.id);
       const id = String(payload.id || makeId('tbl'));
       const rawCode = String(payload.code || `B${Math.floor(10 + Math.random() * 89)}`).trim().toUpperCase();
       const code = sid === DEFAULT_STORE_ID || rawCode.includes('-') ? rawCode : `${sid.slice(-4).toUpperCase()}-${rawCode}`;
@@ -1412,11 +1437,14 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       )
         .bind(id, code, String(payload.name || rawCode), String(payload.area || 'Tầng 1'), Number(payload.capacity || 4), String(payload.status || 'available'), String(payload.activeOrderId || ''), sid, now)
         .run();
+      await logAudit(env, user, isEdit ? 'TABLE_UPDATE' : 'TABLE_CREATE', 'table', id, `${isEdit ? 'Cập nhật' : 'Tạo'} bàn ${String(payload.name || rawCode)} (${code})`, '', sid);
       return { ok: true, table: { id, code, name: payload.name || rawCode, area: payload.area || 'Tầng 1', capacity: Number(payload.capacity || 4), status: payload.status || 'available', updatedAt: now } };
     }
     case 'deleteTable': {
       if (requireGeneral()) return requireGeneral()!;
-      await env.DB.prepare('DELETE FROM Tables WHERE id = ? AND storeId = ?').bind(String(payload.id || ''), sid).run();
+      const tid = String(payload.id || '');
+      await env.DB.prepare('DELETE FROM Tables WHERE id = ? AND storeId = ?').bind(tid, sid).run();
+      await logAudit(env, user, 'TABLE_DELETE', 'table', tid, `Xóa bàn ${tid}`, '', sid);
       return { ok: true };
     }
 
@@ -1437,6 +1465,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           .bind(newName, now, existingCat.name, sid)
           .run();
       }
+      await logAudit(env, user, payload.id ? 'CATEGORY_UPDATE' : 'CATEGORY_CREATE', 'category', id, `${payload.id ? 'Cập nhật' : 'Tạo'} loại thực đơn "${newName}"`, '', sid);
       return { ok: true, categories: (await env.DB.prepare('SELECT * FROM MenuCategories WHERE storeId = ? ORDER BY sortOrder ASC').bind(sid).all<JsonObj>()).results };
     }
     case 'deleteMenuCategory': {
@@ -1450,6 +1479,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         }
       }
       await env.DB.prepare('DELETE FROM MenuCategories WHERE id = ? AND storeId = ?').bind(id, sid).run();
+      await logAudit(env, user, 'CATEGORY_DELETE', 'category', id, `Xóa loại thực đơn "${existingCat?.name || id}"`, '', sid);
       return { ok: true, categories: (await env.DB.prepare('SELECT * FROM MenuCategories WHERE storeId = ? ORDER BY sortOrder ASC').bind(sid).all<JsonObj>()).results };
     }
 
@@ -1484,6 +1514,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         });
       });
       await env.DB.batch(stmts);
+      await logAudit(env, user, payload.id ? 'MENU_UPDATE' : 'MENU_CREATE', 'menu', id, `${payload.id ? 'Cập nhật' : 'Tạo'} món "${name}" (${formatVnd(price)})`, `category=${category}`, sid);
       return { ok: true, menu: await getAllMenuHydrated(env, sid) };
     }
     case 'deleteMenuItem': {
@@ -1495,6 +1526,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         env.DB.prepare('DELETE FROM MenuOptionGroups WHERE menuItemId = ?').bind(id),
         env.DB.prepare('DELETE FROM MenuItems WHERE id = ? AND storeId = ?').bind(id, sid),
       ]);
+      await logAudit(env, user, 'MENU_DELETE', 'menu', id, `Xóa món ${id}`, '', sid);
       return { ok: true };
     }
 
