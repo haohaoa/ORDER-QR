@@ -257,6 +257,16 @@ export const AppShell: React.FC<AppShellProps> = ({
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin text-amber-600' : ''}`} />
               <span>{syncing ? 'Đang đồng bộ...' : 'Đồng bộ'}</span>
             </button>
+            {!hasOverflow && (
+              <button
+                onClick={onLogout}
+                aria-label="Đăng xuất"
+                title="Đăng xuất"
+                className="lg:hidden flex h-11 w-11 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+              >
+                <LogOut className="h-5 w-5" />
+              </button>
+            )}
           </div>
         </header>
 
