@@ -1011,7 +1011,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
         {cartOpen && (
           <div
             data-fm-modal="true"
-            className="fixed inset-0 z-50 flex items-end justify-end p-2.5 pb-[max(14px,env(safe-area-inset-bottom))] sm:p-5"
+            className="fixed inset-0 z-50 flex items-end justify-end p-3 pb-[calc(92px+env(safe-area-inset-bottom))] sm:p-5 sm:pb-24"
           >
             <motion.div
               initial={{ opacity: 0 }}
@@ -1019,10 +1019,10 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
               exit={{ opacity: 0 }}
               transition={{ duration: 0.18, ease: 'easeOut' }}
               onClick={() => setCartOpen(false)}
-              className="absolute inset-0 bg-slate-950/50"
+              className="absolute inset-0 bg-slate-950/55"
             />
             <motion.div
-              style={{ transformOrigin: 'calc(100% - 28px) calc(100% - 28px)' }}
+              style={{ transformOrigin: 'calc(100% - 28px) calc(100% + 42px)' }}
               initial={{ opacity: 0, scale: 0.14, y: 26, borderRadius: 48 }}
               animate={{ opacity: 1, scale: 1, y: 0, borderRadius: 24 }}
               exit={{
@@ -1033,22 +1033,22 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                 transition: { duration: 0.2, ease: [0.4, 0, 1, 1] },
               }}
               transition={{ type: 'spring', stiffness: 400, damping: 27, mass: 0.82 }}
-              className="relative z-10 flex max-h-[82vh] w-full max-w-md flex-col overflow-hidden bg-white shadow-[0_24px_64px_rgba(15,23,42,0.3)] border border-slate-200/80"
+              className="relative z-10 flex max-h-[calc(82vh-80px)] w-full max-w-md flex-col overflow-hidden bg-white shadow-[0_20px_50px_rgba(2,6,23,0.45)] border border-slate-200"
             >
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200">
                 <div>
-                  <h3 className="text-lg font-extrabold text-slate-900">
-                    Giỏ hàng ({cartCount} món)
+                  <h3 className="text-[17px] font-extrabold text-slate-900 leading-tight">
+                    Giỏ hàng · {cartCount} món
                   </h3>
                   <p className="text-xs text-slate-500">
-                    {currentTable ? `${currentTable.name} • ${currentTable.area}` : 'Đặt mang đi'}
+                    {settings?.storeName || 'OrderQR'} · {currentTable ? currentTable.name : 'Mang đi'}
                   </p>
                 </div>
                 <div className="flex items-center gap-1">
                   {cart.length > 0 && (
                     <button
                       onClick={clearCart}
-                      className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      className="h-11 rounded-xl px-2.5 text-[13px] font-semibold text-slate-500 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                     >
                       Xóa hết
                     </button>
@@ -1056,7 +1056,7 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                   <button
                     onClick={() => setCartOpen(false)}
                     aria-label="Đóng giỏ hàng"
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                    className="flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
                   >
                     <X className="h-5 w-5" />
                   </button>
@@ -1064,9 +1064,9 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
               </div>
 
               {cart.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100 text-slate-400 mb-3">
-                    <ShoppingCart className="h-8 w-8" />
+                <div className="flex flex-col items-center justify-center p-8 text-center">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400 mb-3">
+                    <ShoppingCart className="h-7 w-7" />
                   </div>
                   <h4 className="text-base font-bold text-slate-900">Giỏ hàng chưa có món nào</h4>
                   <p className="mt-1 text-xs text-slate-500">
@@ -1074,14 +1074,14 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                   </p>
                   <button
                     onClick={() => setCartOpen(false)}
-                    className="mt-5 rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-bold text-white hover:bg-amber-600 cursor-pointer"
+                    className="mt-5 h-11 rounded-xl bg-amber-400 px-5 text-sm font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
                   >
                     Quay lại chọn món
                   </button>
                 </div>
               ) : (
                 <>
-                  <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3 thin-scroll">
+                  <div className="overflow-y-auto divide-y divide-slate-200 thin-scroll">
                     {cart.map((c) => {
                       const thumb = normalizeDriveImageUrl(
                         (c.item.images?.length ? c.item.images[0] : c.item.imageUrl) || '',
@@ -1090,9 +1090,9 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                       return (
                         <div
                           key={c.key}
-                          className="rounded-2xl border border-slate-200 p-3 flex items-center gap-3"
+                          className="flex items-center gap-3 px-4 py-3"
                         >
-                          <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-slate-100 flex items-center justify-center">
+                          <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-slate-100 flex items-center justify-center">
                             {thumb ? (
                               <img
                                 src={thumb}
@@ -1106,78 +1106,81 @@ export const GuestOrderView: React.FC<GuestOrderViewProps> = ({ initialTableCode
                             )}
                           </div>
                           <div className="flex-1 min-w-0">
-                            <div className="font-bold text-sm text-slate-900 leading-snug line-clamp-2">
+                            <div className="font-bold text-sm text-slate-900 leading-snug line-clamp-1">
                               {c.item.name}
                             </div>
                             {c.selectedOptions.length > 0 && (
-                              <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                              <div className="text-[11px] text-slate-500 truncate">
                                 {c.selectedOptions.join(' • ')}
                               </div>
                             )}
                             {c.note && (
-                              <div className="text-[11px] text-amber-700 mt-0.5 truncate">
+                              <div className="text-[11px] text-amber-700 truncate">
                                 Ghi chú: {c.note}
                               </div>
                             )}
-                            <div className="text-sm font-extrabold text-amber-700 mt-1">
+                            <div className="text-sm font-extrabold text-amber-700 mt-0.5">
                               {formatVnd(c.unitPrice * c.quantity)}
                             </div>
                           </div>
-                          <div className="flex flex-col items-center gap-1 shrink-0">
+                          <div className="flex items-center rounded-full border border-slate-200 shrink-0">
                             <button
-                              aria-label={`Tăng số lượng ${c.item.name}`}
-                              onClick={() => updateQty(c.key, 1)}
-                              className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-white hover:bg-amber-600 cursor-pointer"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
-                            <span className="text-xs font-extrabold text-slate-900">{c.quantity}</span>
-                            <button
-                              aria-label={c.quantity === 1 ? `Xóa ${c.item.name}` : `Giảm số lượng ${c.item.name}`}
+                              aria-label={c.quantity === 1 ? `Xóa ${c.item.name}` : `Bớt ${c.item.name}`}
                               onClick={() => updateQty(c.key, -1)}
-                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-rose-50 cursor-pointer"
+                              className="flex h-10 w-10 items-center justify-center rounded-full text-slate-700 hover:bg-slate-100 cursor-pointer"
                             >
                               {c.quantity === 1 ? (
-                                <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                                <Trash2 className="h-4 w-4 text-rose-500" />
                               ) : (
-                                <Minus className="h-3.5 w-3.5" />
+                                <Minus className="h-4 w-4" />
                               )}
+                            </button>
+                            <span className="min-w-[20px] text-center text-sm font-extrabold text-slate-900">
+                              {c.quantity}
+                            </span>
+                            <button
+                              aria-label={`Thêm ${c.item.name}`}
+                              onClick={() => updateQty(c.key, 1)}
+                              className="flex h-10 w-10 items-center justify-center rounded-full text-slate-700 hover:bg-slate-100 cursor-pointer"
+                            >
+                              <Plus className="h-4 w-4" />
                             </button>
                           </div>
                         </div>
                       );
                     })}
 
-                    <div className="pt-2 space-y-2.5 border-t border-slate-100">
+                    <div className="px-4 py-3 space-y-2">
                       <input
+                        aria-label="Tên của bạn"
                         value={guestName}
                         onChange={(e) => setGuestName(e.target.value)}
                         placeholder="Tên của bạn (tùy chọn)"
-                        className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-amber-500 focus:outline-none"
+                        className="w-full h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:border-amber-500 focus:outline-none"
                       />
-                      <textarea
-                        rows={2}
+                      <input
+                        aria-label="Ghi chú cho đơn"
                         value={orderNote}
                         onChange={(e) => setOrderNote(e.target.value)}
-                        placeholder="Ghi chú chung cho đơn hàng (ít cay, mang ra cùng lúc...)"
-                        className="w-full resize-none rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-amber-500 focus:outline-none"
+                        placeholder="Ghi chú: ít cay, mang ra cùng lúc…"
+                        className="w-full h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:border-amber-500 focus:outline-none"
                       />
                     </div>
                   </div>
 
-                  <div className="border-t border-slate-200 p-4 sm:p-5 bg-slate-50">
-                    <div className="flex items-center justify-between mb-3">
-                      <span className="text-sm font-medium text-slate-600">Tổng thanh toán</span>
-                      <span className="text-xl font-extrabold text-amber-700">
+                  <div className="border-t border-slate-200 px-4 pt-3 pb-4">
+                    <div className="flex items-baseline justify-between mb-2.5">
+                      <span className="text-[13px] font-medium text-slate-500">Tổng thanh toán</span>
+                      <span className="text-[22px] font-extrabold text-amber-700 leading-none">
                         {formatVnd(cartTotal)}
                       </span>
                     </div>
                     <button
                       disabled={submitting}
                       onClick={submitOrder}
-                      className="w-full rounded-xl bg-amber-400 py-3.5 text-sm font-extrabold text-slate-950 hover:bg-amber-300 shadow-sm disabled:opacity-60 transition cursor-pointer"
+                      className="w-full h-[52px] rounded-xl bg-amber-400 text-[16px] font-extrabold text-slate-950 hover:bg-amber-300 shadow-sm disabled:opacity-60 transition cursor-pointer"
                     >
-                      {submitting ? 'Đang gửi đơn xuống bếp...' : 'Xác nhận Gửi Đơn hàng'}
+                      {submitting ? 'Đang gửi đơn...' : `Gửi đơn hàng · ${formatVnd(cartTotal)}`}
                     </button>
                   </div>
                 </>

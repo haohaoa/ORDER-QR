@@ -805,14 +805,13 @@ export const TablesTab: React.FC<TablesTabProps> = ({
 
                 {hasPending && (
                   <div
-                    className={`rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-extrabold flex items-center justify-between ${
+                    className={`rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-extrabold ${
                       isOverduePending
                         ? 'bg-rose-600 text-white'
                         : 'bg-amber-200/90 text-amber-950'
                     }`}
                   >
-                    <span>⏳ {pendingItemsCount} món chưa duyệt</span>
-                    <span>{pendingWaitMins}p</span>
+                    <span>⏳ {pendingItemsCount} món chờ duyệt</span>
                   </div>
                 )}
 
