@@ -75,6 +75,17 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 export const AppShell: React.FC<AppShellProps> = ({
   user,
   activeTab,
@@ -185,7 +196,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     });
 
   const checkShiftLocation = async () => {
-    if (!isStaffOnly || !user.isOnShift || !gpsEnabled) return;
+    if (!isStaffOnly || !user.isOnShift || !gpsEnabled || !storeGps) return;
     const loc = await getCurrentCoords();
     if (!loc.ok) {
       if (loc.denied) {
@@ -197,30 +208,74 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
     setGpsStatus('ok');
     setGpsError('');
-    const res = await apiRequest<{
-      inRange?: boolean;
-      distance?: number;
-      radius?: number;
-      minutesOut?: number;
-      autoCheckedOut?: boolean;
-      user?: User;
-    }>('reportShiftLocation', { lat: loc.lat, lng: loc.lng });
-    if (!res.ok) return;
-    if (res.autoCheckedOut) {
+
+    // Tự đối chiếu tọa độ ngay trên FE (0 request lên server khi nhân viên vẫn ở trong quán!)
+    const dist = Math.round(haversineMeters(loc.lat, loc.lng, storeGps.lat, storeGps.lng));
+    const radius = storeGps.radius || 150;
+    const outKey = `orderqr_out_since_${user.id}`;
+    const lastInKey = `orderqr_last_in_${user.id}`;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    if (dist <= radius) {
+      try {
+        localStorage.setItem(lastInKey, nowIso);
+        localStorage.removeItem(outKey);
+      } catch {
+        // ignore storage errors
+      }
       setOutOfRangeInfo(null);
-      if (res.user && onUserUpdated) onUserUpdated(res.user);
-      toast('Hệ thống đã tự động tan ca do bạn rời khỏi vị trí quán quá 15 phút!', 'warning');
       return;
     }
-    if (res.inRange === false) {
-      setOutOfRangeInfo({
-        distance: res.distance || 0,
-        radius: res.radius || storeGps?.radius || 150,
-        minutesOut: res.minutesOut || 0,
-      });
-    } else {
-      setOutOfRangeInfo(null);
+
+    // Đang ngoài phạm vi quán -> đếm thời gian ngay trên máy, KHÔNG spam server mỗi phút
+    let outSince = '';
+    let lastIn = '';
+    try {
+      outSince = localStorage.getItem(outKey) || '';
+      lastIn = localStorage.getItem(lastInKey) || '';
+    } catch {
+      // ignore
     }
+
+    const refIso = outSince || lastIn || user.lastCheckInAt || nowIso;
+    const refMs = new Date(refIso).getTime();
+    const elapsedMin = Number.isFinite(refMs) ? (nowMs - refMs) / 60000 : 0;
+
+    if (elapsedMin >= 15) {
+      // Đủ 15 phút ngoài quán -> lúc này MỚI gọi BE 1 lần để chốt tự động tan ca & báo chủ quán
+      const res = await apiRequest<{
+        autoCheckedOut?: boolean;
+        user?: User;
+      }>('reportShiftLocation', { lat: loc.lat, lng: loc.lng });
+      if (res.ok && res.autoCheckedOut) {
+        try {
+          localStorage.removeItem(outKey);
+          localStorage.removeItem(lastInKey);
+        } catch {
+          // ignore
+        }
+        setOutOfRangeInfo(null);
+        if (res.user && onUserUpdated) onUserUpdated(res.user);
+        toast('Hệ thống đã tự động tan ca do bạn rời khỏi vị trí quán quá 15 phút!', 'warning');
+      } else {
+        setOutOfRangeInfo({ distance: dist, radius, minutesOut: Math.max(15, Math.floor(elapsedMin)) });
+      }
+      return;
+    }
+
+    if (!outSince) {
+      try {
+        localStorage.setItem(outKey, nowIso);
+      } catch {
+        // ignore
+      }
+    }
+    setOutOfRangeInfo({
+      distance: dist,
+      radius,
+      minutesOut: Math.max(0, Math.floor(elapsedMin)),
+    });
   };
 
   useEffect(() => {
@@ -254,6 +309,9 @@ export const AppShell: React.FC<AppShellProps> = ({
         .catch(() => null);
     }
 
+    // Kiểm tra NGAY khi vừa mở lại app nếu nhân viên đang trong ca (fix lỗi vào lại sau >15p không tự out)
+    void checkShiftLocation();
+
     const id = window.setInterval(() => {
       void checkShiftLocation();
     }, 60_000);
@@ -262,10 +320,15 @@ export const AppShell: React.FC<AppShellProps> = ({
         void checkShiftLocation();
       }
     };
+    const onFocus = () => {
+      void checkShiftLocation();
+    };
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onFocus);
       if (permStatus) permStatus.removeEventListener('change', onPermChange);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -297,6 +360,12 @@ export const AppShell: React.FC<AppShellProps> = ({
       return;
     }
     setGpsError('');
+    try {
+      localStorage.setItem(`orderqr_last_in_${user.id}`, new Date().toISOString());
+      localStorage.removeItem(`orderqr_out_since_${user.id}`);
+    } catch {
+      // ignore
+    }
     if (res.user && onUserUpdated) onUserUpdated(res.user);
     toast('Đã Check-in vào ca! Bắt đầu nhận thông báo đơn hàng.', 'success');
   };
@@ -314,6 +383,12 @@ export const AppShell: React.FC<AppShellProps> = ({
     if (!res.ok) {
       toast(res.error || 'Không thể check-out', 'error');
       return;
+    }
+    try {
+      localStorage.removeItem(`orderqr_last_in_${user.id}`);
+      localStorage.removeItem(`orderqr_out_since_${user.id}`);
+    } catch {
+      // ignore
     }
     if (res.user && onUserUpdated) onUserUpdated(res.user);
     const hrs = ((res.durationMinutes || 0) / 60).toFixed(1);

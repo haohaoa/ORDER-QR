@@ -119,6 +119,7 @@ async function ensureMultiTenantSchema(env: Env): Promise<void> {
       'ALTER TABLE Users ADD COLUMN hourlyRate REAL NOT NULL DEFAULT 0',
       "ALTER TABLE Users ADD COLUMN lastCheckInAt TEXT DEFAULT ''",
       "ALTER TABLE Users ADD COLUMN outOfRangeSince TEXT DEFAULT ''",
+      "ALTER TABLE Users ADD COLUMN lastInRangeAt TEXT DEFAULT ''",
       "ALTER TABLE Tables ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
       "ALTER TABLE MenuCategories ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
       "ALTER TABLE MenuItems ADD COLUMN storeId TEXT NOT NULL DEFAULT 'store_default'",
@@ -1864,10 +1865,10 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           env.DB.prepare(
             'INSERT INTO AttendanceLogs (id, userId, storeId, checkInAt, checkOutAt, durationMinutes, hourlyRate, earnedAmount, note, updatedAt) VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?, ?)'
           ).bind(logId, user.id, user.storeId, now, '', Number(user.hourlyRate || 0), checkInNote, now),
-          env.DB.prepare("UPDATE Users SET isOnShift = 1, lastCheckInAt = ?, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, now, user.id),
+          env.DB.prepare("UPDATE Users SET isOnShift = 1, lastCheckInAt = ?, outOfRangeSince = '', lastInRangeAt = ?, updatedAt = ? WHERE id = ?").bind(now, now, now, user.id),
         ]);
       } else {
-        await env.DB.prepare("UPDATE Users SET isOnShift = 1, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, user.id).run();
+        await env.DB.prepare("UPDATE Users SET isOnShift = 1, outOfRangeSince = '', lastInRangeAt = ?, updatedAt = ? WHERE id = ?").bind(now, now, user.id).run();
       }
       await logAudit(env, user, 'SHIFT_CHECKIN', 'user', user.id, `${user.fullName} đã Check-in vào ca${checkInNote ? ` (${checkInNote})` : ''}`, '', user.storeId);
       const refreshed = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(user.id).first<JsonObj>();
@@ -1927,19 +1928,20 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const dist = Math.round(haversineMeters(lat, lng, gps.lat, gps.lng));
       const now = nowIso();
       if (dist <= gps.radius) {
-        if (user.outOfRangeSince) {
-          await env.DB.prepare("UPDATE Users SET outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, user.id).run();
-        }
+        await env.DB.prepare("UPDATE Users SET outOfRangeSince = '', lastInRangeAt = ?, updatedAt = ? WHERE id = ?").bind(now, now, user.id).run();
         return { ok: true, inRange: true, distance: dist, radius: gps.radius, minutesOut: 0, autoCheckedOut: false };
       }
       // Đang ở ngoài phạm vi quán
       const userRow = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(user.id).first<JsonObj>();
       const outSince = String(userRow?.outOfRangeSince || '').trim();
-      if (!outSince) {
-        await env.DB.prepare('UPDATE Users SET outOfRangeSince = ?, updatedAt = ? WHERE id = ?').bind(now, now, user.id).run();
-        return { ok: true, inRange: false, distance: dist, radius: gps.radius, minutesOut: 0, outOfRangeSince: now, autoCheckedOut: false };
-      }
-      const elapsedMin = (Date.now() - new Date(outSince).getTime()) / 60000;
+      const lastInRange = String(userRow?.lastInRangeAt || userRow?.lastCheckInAt || '').trim();
+
+      // Mốc thời gian tính rời quán: ưu tiên outOfRangeSince (nếu đã ghi nhận rời quán trước đó);
+      // nếu người dùng đóng app trước khi đi về nên outOfRangeSince trống, thì kiểm tra lastInRangeAt:
+      // khi mở lại app mà đang ở ngoài quán + lần cuối thấy trong quán đã >= 15 phút -> tự tan ca ngay!
+      const refIso = outSince || lastInRange || now;
+      const elapsedMin = (Date.now() - new Date(refIso).getTime()) / 60000;
+
       if (elapsedMin >= 15 && userRow) {
         const result = await performAutoCheckOut(
           env,
@@ -1958,6 +1960,11 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           earnedAmount: result.earnedAmount,
           user: refreshed ? await hydrateUser(env, refreshed) : undefined,
         };
+      }
+
+      if (!outSince) {
+        await env.DB.prepare('UPDATE Users SET outOfRangeSince = ?, updatedAt = ? WHERE id = ?').bind(now, now, user.id).run();
+        return { ok: true, inRange: false, distance: dist, radius: gps.radius, minutesOut: 0, outOfRangeSince: now, autoCheckedOut: false };
       }
       return {
         ok: true,
