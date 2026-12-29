@@ -488,8 +488,21 @@ html.dark .splash-root {
   }
 }
 
+#orderqr-print-sheet {
+  display: none;
+}
+
 @media print {
   .no-print {
     display: none !important;
+  }
+  body.orderqr-printing #root {
+    display: none !important;
+  }
+  body.orderqr-printing #orderqr-print-sheet {
+    display: block !important;
+    background: #fff !important;
+    color: #000 !important;
+    margin: 0 auto !important;
   }
 }

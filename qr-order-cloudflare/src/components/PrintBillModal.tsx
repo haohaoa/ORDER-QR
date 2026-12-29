@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
-import { Printer, Receipt, UtensilsCrossed, X } from 'lucide-react';
+import { Bluetooth, Printer, Receipt, UtensilsCrossed, X } from 'lucide-react';
 import {
   getSavedPaperSize,
+  getSavedPrinterName,
   printReceipt,
   setSavedPaperSize,
+  setSavedPrinterName,
   type PrintDocType,
   type PrintPaperSize,
   type PrintReceiptPayload,
 } from '../utils/printReceipt';
 import { formatDateTime, formatVnd } from '../utils/format';
+import { useDialog } from './AppDialogProvider';
 
 interface PrintBillModalProps {
   open: boolean;
@@ -30,11 +33,17 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
   defaultDocType = 'invoice',
   data,
 }) => {
+  const { toast } = useDialog();
   const [docType, setDocType] = useState<PrintDocType>(defaultDocType);
   const [paperSize, setPaperSize] = useState<PrintPaperSize>(getSavedPaperSize);
+  const [printerName, setPrinterName] = useState<string>(getSavedPrinterName);
+  const [scanningBt, setScanningBt] = useState(false);
 
   React.useEffect(() => {
-    if (open) setDocType(defaultDocType);
+    if (open) {
+      setDocType(defaultDocType);
+      setPrinterName(getSavedPrinterName());
+    }
   }, [open, defaultDocType]);
 
   if (!open || !data) return null;
@@ -48,9 +57,34 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
   const discount = Number(data.discount || 0);
   const total = data.total !== undefined ? data.total : Math.max(0, subtotal - discount);
 
+  const handleFindBluetoothPrinter = async () => {
+    const nav = navigator as Navigator & {
+      bluetooth?: { requestDevice: (opts: { acceptAllDevices: boolean }) => Promise<{ name?: string; id?: string }> };
+    };
+    if (!nav.bluetooth?.requestDevice) {
+      toast('Thiết bị/trình duyệt này chưa hỗ trợ quét Bluetooth trên web. Hãy bấm nút In để chọn máy in Wi-Fi / AirPrint / USB hoặc Lưu PDF.', 'info');
+      return;
+    }
+    setScanningBt(true);
+    try {
+      const dev = await nav.bluetooth.requestDevice({ acceptAllDevices: true });
+      const label = dev.name || dev.id || 'Máy in Bluetooth';
+      setSavedPrinterName(label);
+      setPrinterName(label);
+      toast(`Đã ghi nhớ máy in: ${label}`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!/cancel/i.test(msg)) {
+        toast('Chưa kết nối được máy in Bluetooth. Bạn vẫn có thể bấm In để chọn máy in hệ thống hoặc Lưu PDF.', 'warning');
+      }
+    } finally {
+      setScanningBt(false);
+    }
+  };
+
   const handlePrint = () => {
     setSavedPaperSize(paperSize);
-    printReceipt({
+    const ok = printReceipt({
       ...data,
       docType,
       paperSize,
@@ -58,6 +92,11 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
       discount,
       total,
     });
+    if (ok) {
+      toast('Đang mở hộp thoại In — chọn máy in của bạn (hoặc chọn Lưu PDF nếu chưa có máy in).', 'info');
+    } else {
+      toast('Trình duyệt đang chặn cửa sổ In. Vui lòng cho phép mở popup hoặc nhấn Ctrl+P / menu Chia sẻ → In.', 'warning');
+    }
   };
 
   return (
@@ -135,6 +174,27 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Printer helper / Bluetooth quick scan */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
+            <div className="min-w-0">
+              <div className="font-bold text-slate-800 truncate">
+                {printerName ? `Máy in đã nhớ: ${printerName}` : 'Chưa chọn máy in Bluetooth'}
+              </div>
+              <div className="text-[10px] text-slate-500">
+                Bấm In để chọn máy in Wi-Fi / USB / AirPrint hoặc Lưu PDF
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={scanningBt}
+              onClick={() => void handleFindBluetoothPrinter()}
+              className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-sky-700 hover:bg-sky-50 disabled:opacity-60 cursor-pointer"
+            >
+              <Bluetooth className="h-3.5 w-3.5" />
+              {scanningBt ? 'Đang tìm...' : 'Tìm máy in'}
+            </button>
           </div>
 
           {/* Live Preview */}

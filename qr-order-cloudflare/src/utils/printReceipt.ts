@@ -204,66 +204,78 @@ export function buildReceiptHtml(data: PrintReceiptPayload): string {
 }
 
 /**
- * In hóa đơn / phiếu bếp qua iframe ẩn — tương thích MỌI máy in (USB, LAN, Wi-Fi, AirPrint, 58mm/80mm/A4/A5)
- * và không làm vỡ giao diện app.
+ * In hóa đơn / phiếu bếp TRỰC TIẾP trên trang qua @media print (#orderqr-print-sheet).
+ * Khắc phục triệt để lỗi iframe ẩn 0×0 bị chặn hoặc "bấm không phản hồi" trên iPhone Safari / Android Chrome / PWA!
  */
-export function printReceipt(data: PrintReceiptPayload): void {
-  const html = buildReceiptHtml(data);
-  const iframe = document.createElement('iframe');
-  iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
-  iframe.style.border = '0';
-  document.body.appendChild(iframe);
+const PRINT_SHEET_ID = 'orderqr-print-sheet';
+const PRINTER_NAME_KEY = 'orderqr_last_printer_name';
 
-  const doc = iframe.contentDocument || iframe.contentWindow?.document;
-  if (!doc || !iframe.contentWindow) {
-    document.body.removeChild(iframe);
+export function getSavedPrinterName(): string {
+  try {
+    return localStorage.getItem(PRINTER_NAME_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setSavedPrinterName(name: string): void {
+  try {
+    if (name.trim()) localStorage.setItem(PRINTER_NAME_KEY, name.trim());
+    else localStorage.removeItem(PRINTER_NAME_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function printReceipt(data: PrintReceiptPayload): boolean {
+  const html = buildReceiptHtml(data);
+  const styleMatch = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+  const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+
+  let sheet = document.getElementById(PRINT_SHEET_ID);
+  if (!sheet) {
+    sheet = document.createElement('div');
+    sheet.id = PRINT_SHEET_ID;
+    document.body.appendChild(sheet);
+  }
+
+  // Scope CSS gọn vào #orderqr-print-sheet + giữ nguyên @page cho đúng khổ giấy
+  const rawCss = styleMatch ? styleMatch[1] : '';
+  const pageRuleMatch = rawCss.match(/@page\s*\{[^}]*\}/i);
+  const pageCss = pageRuleMatch ? pageRuleMatch[0] : '@page { size: auto; margin: 4mm; }';
+  const bodyCssMatch = rawCss.match(/body\s*\{([^}]*)\}/i);
+  const bodyCss = bodyCssMatch ? bodyCssMatch[1] : 'width:72mm;font-size:12px;color:#000;background:#fff;';
+  const restCss = rawCss
+    .replace(/@page\s*\{[^}]*\}/gi, '')
+    .replace(/body\s*\{[^}]*\}/gi, '')
+    .replace(/@media\s+print\s*\{[\s\S]*?\}\s*$/gi, '');
+
+  sheet.innerHTML = `<style>${pageCss} #${PRINT_SHEET_ID}{${bodyCss}} ${restCss.replace(/(^|\})\s*([.#a-zA-Z])/g, `$1 #${PRINT_SHEET_ID} $2`)}</style>${bodyMatch ? bodyMatch[1] : ''}`;
+  document.body.classList.add('orderqr-printing');
+
+  const cleanup = () => {
+    document.body.classList.remove('orderqr-printing');
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+
+  try {
+    // Gọi ĐỒNG BỘ ngay trong thao tác bấm nút để iOS Safari & Chrome không chặn hộp thoại In!
+    window.print();
+    setTimeout(cleanup, 4000);
+    return true;
+  } catch {
+    cleanup();
+    // Dự phòng mở tab mới nếu trình duyệt hạn chế window.print()
     const w = window.open('', '_blank', 'width=420,height=680');
     if (w) {
       w.document.open();
       w.document.write(html);
       w.document.close();
       w.focus();
-      setTimeout(() => w.print(), 300);
+      w.print();
+      return true;
     }
-    return;
-  }
-
-  doc.open();
-  doc.write(html);
-  doc.close();
-
-  const trigger = () => {
-    try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-    } finally {
-      setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 1500);
-    }
-  };
-
-  // Chờ ảnh VietQR (nếu có) tải xong trước khi mở hộp thoại in
-  const imgs = doc.querySelectorAll('img');
-  if (imgs.length === 0) {
-    setTimeout(trigger, 150);
-  } else {
-    let left = imgs.length;
-    const done = () => {
-      left -= 1;
-      if (left <= 0) setTimeout(trigger, 100);
-    };
-    imgs.forEach((img) => {
-      if (img.complete) done();
-      else {
-        img.addEventListener('load', done, { once: true });
-        img.addEventListener('error', done, { once: true });
-      }
-    });
-    setTimeout(trigger, 1500);
+    return false;
   }
 }
