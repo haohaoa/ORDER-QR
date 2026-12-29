@@ -105,7 +105,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
       };
       setSavedPrinterInfo(info);
       setPrinterInfo(info);
-      toast(`Đã kết nối máy in: ${label}`, 'success');
+      if (!prefs.autoPrintKitchen) {
+        update({ autoPrintKitchen: true });
+      }
+      toast(
+        `Đã kết nối "${label}" & TỰ ĐỘNG BẬT in phiếu khi có món mới! (Hóa đơn chỉ in khi nhân viên bấm In)`,
+        'success'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (!/cancel/i.test(msg)) {
@@ -125,9 +131,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
     };
     setSavedPrinterInfo(info);
     setPrinterInfo(info);
+    if (!prefs.autoPrintKitchen) {
+      update({ autoPrintKitchen: true });
+    }
     setDraftPrinterName(label);
     setEditingPrinterName(true);
-    toast(`Đã đánh dấu thiết bị này làm máy in! Bạn có thể đổi tên dễ nhớ (ví dụ: Xprinter Bếp).`, 'success');
+    toast(
+      'Đã kết nối máy in & TỰ ĐỘNG BẬT in phiếu khi có món mới! Bạn có thể đổi tên cho dễ nhớ.',
+      'success'
+    );
   };
 
   const handleSavePrinterName = () => {
@@ -296,7 +308,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
             <div>
               <h3 className="text-sm font-extrabold text-slate-900">Máy in Bếp / Pha chế</h3>
               <p className="text-[11px] text-slate-500">
-                Tự động in phiếu bếp hoặc tem dán ly ngay khi đơn được nhân viên duyệt
+                Mặc định tự bật in phiếu bếp / tem ly khi có món mới duyệt. <b>Hóa đơn</b> chỉ in khi nhân viên bấm In.
               </p>
             </div>
           </div>

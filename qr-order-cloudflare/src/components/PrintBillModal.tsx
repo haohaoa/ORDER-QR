@@ -12,6 +12,7 @@ import {
   type PrintReceiptPayload,
   type SavedPrinterInfo,
 } from '../utils/printReceipt';
+import { getAppPrefs, saveAppPrefs } from '../utils/appPrefs';
 import { formatDateTime, formatVnd } from '../utils/format';
 import { useDialog } from './AppDialogProvider';
 
@@ -93,8 +94,12 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
       };
       setSavedPrinterInfo(info);
       setPrinterInfo(info);
+      const prefs = getAppPrefs();
+      if (!prefs.autoPrintKitchen) {
+        saveAppPrefs({ ...prefs, autoPrintKitchen: true });
+      }
       onPrinterChange?.(label);
-      toast(`Đã kết nối máy in: ${label}`, 'success');
+      toast(`Đã kết nối "${label}" & tự động bật in phiếu khi có món mới!`, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (!/cancel/i.test(msg)) {
@@ -114,8 +119,12 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
     };
     setSavedPrinterInfo(info);
     setPrinterInfo(info);
+    const prefs = getAppPrefs();
+    if (!prefs.autoPrintKitchen) {
+      saveAppPrefs({ ...prefs, autoPrintKitchen: true });
+    }
     onPrinterChange?.(label);
-    toast(`Đã đánh dấu thiết bị này dùng: ${label}`, 'success');
+    toast(`Đã kết nối & tự động bật in phiếu khi có món mới! (Hóa đơn chỉ in khi bấm In)`, 'success');
   };
 
   const handleDisconnectPrinter = () => {
