@@ -222,6 +222,7 @@ const MainApp: React.FC = () => {
     printReceipt({
       docType: prefs.kitchenPrintMode,
       paperSize: prefs.kitchenPaperSize,
+      copies: prefs.kitchenCopies,
       storeName: superStoreName || settings?.storeName || 'OrderQR',
       titleCode: target.orderCode,
       tableName: target.tableName,
@@ -872,7 +873,7 @@ const MainApp: React.FC = () => {
           {activeTab === 'payroll' && (user.permissions.adminAccounts || user.permissions.manageGeneral || user.isSuperAdmin) && (
             <PayrollTab user={user} />
           )}
-          {activeTab === 'settings' && (user.permissions.adminAccounts || user.permissions.manageGeneral || user.isSuperAdmin) && (
+          {activeTab === 'settings' && (
             <SettingsTab
               storeName={superStoreName || settings?.storeName || 'OrderQR'}
               userName={user.fullName}

@@ -1,13 +1,18 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  Bluetooth,
+  CheckCircle2,
+  Eye,
   Moon,
   Printer,
   RotateCcw,
   Sun,
   Tag,
   Type,
+  Unlink,
   UtensilsCrossed,
+  Wifi,
 } from 'lucide-react';
 import {
   DEFAULT_APP_PREFS,
@@ -17,9 +22,15 @@ import {
   saveAppPrefs,
   type AppPrefs,
 } from '../../utils/appPrefs';
-import { printReceipt, type PrintPaperSize } from '../../utils/printReceipt';
+import {
+  getSavedPrinterName,
+  setSavedPaperSize,
+  setSavedPrinterName,
+  type PrintPaperSize,
+} from '../../utils/printReceipt';
 import { useTheme } from '../../utils/theme';
 import { useDialog } from '../AppDialogProvider';
+import { PrintBillModal } from '../PrintBillModal';
 
 interface SettingsTabProps {
   storeName: string;
@@ -37,66 +48,107 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
   const { theme, toggleTheme } = useTheme();
   const { toast } = useDialog();
   const [prefs, setPrefs] = useState<AppPrefs>(getAppPrefs);
+  const [printerName, setPrinterName] = useState<string>(getSavedPrinterName);
+  const [scanningBt, setScanningBt] = useState(false);
+  const [testModalOpen, setTestModalOpen] = useState(false);
 
   const update = (patch: Partial<AppPrefs>) => {
     const next = { ...prefs, ...patch };
     setPrefs(next);
     saveAppPrefs(next);
+    if (patch.kitchenPaperSize) {
+      setSavedPaperSize(patch.kitchenPaperSize);
+    }
   };
 
   const handleReset = () => {
     setPrefs({ ...DEFAULT_APP_PREFS });
     saveAppPrefs({ ...DEFAULT_APP_PREFS });
-    toast('Đã đặt lại cài đặt mặc định!', 'success');
+    toast('Đã đặt lại cài đặt mặc định trên thiết bị này!', 'success');
   };
 
-  const handleTestKitchenPrint = () => {
-    const ok = printReceipt({
-      docType: prefs.kitchenPrintMode,
-      paperSize: prefs.kitchenPaperSize,
-      storeName: storeName || 'OrderQR',
-      titleCode: 'TEST-001',
-      tableName: 'Bàn 01',
-      guestName: 'Khách in thử',
-      createdAt: new Date().toISOString(),
-      note: 'Phiếu in thử từ trang Cài đặt',
-      printedBy: userName,
-      items: [
-        {
-          menuItemId: 't1',
-          name: 'Trà sữa trân châu đường đen',
-          unitPrice: 35000,
-          quantity: prefs.kitchenPrintMode === 'cup_label' ? 2 : 1,
-          selectedOptions: ['Size L', '50% đường', 'Ít đá'],
-          note: 'Ít ngọt',
-        },
-        {
-          menuItemId: 't2',
-          name: 'Cà phê sữa đá',
-          unitPrice: 25000,
-          quantity: 1,
-        },
-      ],
-    });
-    if (ok) {
+  const handleFindBluetoothPrinter = async () => {
+    const nav = navigator as Navigator & {
+      bluetooth?: { requestDevice: (opts: { acceptAllDevices: boolean }) => Promise<{ name?: string; id?: string }> };
+    };
+    if (!nav.bluetooth?.requestDevice) {
       toast(
-        prefs.kitchenPrintMode === 'cup_label'
-          ? 'Đang mở hộp thoại in thử Tem dán ly!'
-          : 'Đang mở hộp thoại in thử Phiếu bếp!',
+        'Trình duyệt này chưa hỗ trợ quét Bluetooth trên web (ví dụ Safari iPhone). Hãy bấm "Dùng Wi-Fi / USB / AirPrint" rồi chọn máy in trong hộp thoại In.',
         'info'
       );
-    } else {
-      toast('Trình duyệt chặn hộp thoại in. Vui lòng thử lại hoặc kiểm tra quyền popup.', 'warning');
+      return;
     }
+    setScanningBt(true);
+    try {
+      const dev = await nav.bluetooth.requestDevice({ acceptAllDevices: true });
+      const label = dev.name || dev.id || 'Máy in Bluetooth';
+      setSavedPrinterName(label);
+      setPrinterName(label);
+      toast(`Đã kết nối máy in trên thiết bị này: ${label}`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!/cancel/i.test(msg)) {
+        toast('Chưa kết nối được máy in Bluetooth. Bạn vẫn có thể chọn "Dùng Wi-Fi / USB / AirPrint".', 'warning');
+      }
+    } finally {
+      setScanningBt(false);
+    }
+  };
+
+  const handleUseSystemPrinter = () => {
+    const label = 'Máy in hệ thống (Wi-Fi / USB / AirPrint)';
+    setSavedPrinterName(label);
+    setPrinterName(label);
+    toast('Đã đánh dấu thiết bị này làm máy in (Wi-Fi / USB / AirPrint)!', 'success');
+  };
+
+  const handleDisconnectPrinter = () => {
+    setSavedPrinterName('');
+    setPrinterName('');
+    if (prefs.autoPrintKitchen) {
+      update({ autoPrintKitchen: false });
+    }
+    toast('Đã ngắt kết nối máy in trên thiết bị này.', 'info');
+  };
+
+  const handleOpenTestPreview = () => {
+    setSavedPaperSize(prefs.kitchenPaperSize);
+    setTestModalOpen(true);
+  };
+
+  const testPrintData = {
+    storeName: storeName || 'OrderQR',
+    titleCode: 'TEST-001',
+    tableName: 'Bàn 01',
+    guestName: 'Khách in thử',
+    createdAt: new Date().toISOString(),
+    note: 'Phiếu in thử từ trang Cài đặt',
+    printedBy: userName,
+    items: [
+      {
+        menuItemId: 't1',
+        name: 'Trà sữa trân châu đường đen',
+        unitPrice: 35000,
+        quantity: prefs.kitchenPrintMode === 'cup_label' ? 2 : 1,
+        selectedOptions: ['Size L', '50% đường', 'Ít đá'],
+        note: 'Ít ngọt',
+      },
+      {
+        menuItemId: 't2',
+        name: 'Cà phê sữa đá',
+        unitPrice: 25000,
+        quantity: 1,
+      },
+    ],
   };
 
   return (
     <div className="space-y-4 max-w-4xl">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base sm:text-lg font-extrabold text-slate-900">Cài đặt quán &amp; thiết bị</h2>
+          <h2 className="text-base sm:text-lg font-extrabold text-slate-900">Cài đặt &amp; Máy in trên thiết bị này</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Tùy chỉnh font chữ, kích thước chữ và máy in tự động cho Bếp / Pha chế.
+            Áp dụng riêng cho điện thoại / máy tính đang dùng — bất kỳ tài khoản nào (Bếp, Nhân viên, Chủ quán) cũng kết nối máy in được.
           </p>
         </div>
         <button
@@ -228,8 +280,76 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
           </button>
         </div>
 
+        {/* Device-scoped printer connection status */}
+        <div
+          className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 ${
+            printerName
+              ? 'border-emerald-200 bg-emerald-50/75'
+              : 'border-amber-300 bg-amber-50/80'
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div
+                className={`flex items-center gap-1.5 text-xs font-extrabold ${
+                  printerName ? 'text-emerald-900' : 'text-amber-950'
+                }`}
+              >
+                {printerName ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                )}
+                <span>
+                  {printerName
+                    ? `Thiết bị này đã kết nối: ${printerName}`
+                    : 'Chưa kết nối máy in trên thiết bị này'}
+                </span>
+              </div>
+              <p
+                className={`text-[11px] mt-1 leading-relaxed ${
+                  printerName ? 'text-emerald-800' : 'text-amber-900'
+                }`}
+              >
+                {printerName
+                  ? 'Máy nào kết nối thì máy đó sẽ dùng để in. Khi bật "Tự động in", chỉ thiết bị này mới tự xuất phiếu khi đơn được duyệt.'
+                  : 'Mỗi điện thoại/máy tính cài độc lập. Kết nối máy in trên máy đặt tại Bếp / Quầy để in phiếu bếp, tem dán ly hoặc hóa đơn.'}
+              </p>
+            </div>
+            {printerName && (
+              <button
+                type="button"
+                onClick={handleDisconnectPrinter}
+                className="shrink-0 inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+              >
+                <Unlink className="h-3.5 w-3.5" /> Ngắt kết nối
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={scanningBt}
+              onClick={() => void handleFindBluetoothPrinter()}
+              className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3 text-xs font-bold text-sky-700 hover:bg-sky-50 disabled:opacity-60 cursor-pointer"
+            >
+              <Bluetooth className="h-3.5 w-3.5" />
+              {scanningBt ? 'Đang quét...' : 'Tìm máy in Bluetooth'}
+            </button>
+            <button
+              type="button"
+              onClick={handleUseSystemPrinter}
+              className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <Wifi className="h-3.5 w-3.5" />
+              Dùng máy in Wi-Fi / USB / AirPrint
+            </button>
+          </div>
+        </div>
+
         {/* Warning note required by user */}
-        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+        <div className="flex items-start gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
           <div className="leading-relaxed">
             <b>Lưu ý quan trọng:</b> Để đơn vừa duyệt tự động in ra ngay lập tức,{' '}
@@ -326,13 +446,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
 
         <button
           type="button"
-          onClick={handleTestKitchenPrint}
+          onClick={handleOpenTestPreview}
           className="h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-xs font-extrabold text-white hover:bg-amber-600 transition cursor-pointer"
         >
-          <Printer className="h-4 w-4" />
-          In thử {prefs.kitchenPrintMode === 'cup_label' ? 'Tem dán ly' : 'Phiếu bếp'} ({prefs.kitchenPaperSize})
+          <Eye className="h-4 w-4" />
+          Xem &amp; In thử {prefs.kitchenPrintMode === 'cup_label' ? 'Tem dán ly' : 'Phiếu bếp'} ({prefs.kitchenPaperSize})
         </button>
       </section>
+
+      <PrintBillModal
+        open={testModalOpen}
+        onClose={() => setTestModalOpen(false)}
+        defaultDocType={prefs.kitchenPrintMode}
+        defaultCopies={prefs.kitchenCopies}
+        onPrinterChange={(name) => setPrinterName(name)}
+        data={testPrintData}
+      />
     </div>
   );
 };

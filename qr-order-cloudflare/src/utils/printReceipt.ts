@@ -7,6 +7,7 @@ export type PrintDocType = 'invoice' | 'kitchen' | 'cup_label';
 export interface PrintReceiptPayload {
   docType: PrintDocType;
   paperSize: PrintPaperSize;
+  copies?: 1 | 2;
   storeName: string;
   titleCode: string;
   tableName: string;
@@ -160,52 +161,8 @@ export function buildReceiptHtml(data: PrintReceiptPayload): string {
       ? 'Tiền mặt'
       : data.paymentMethod || '';
 
-  return `<!doctype html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8" />
-  <title>${esc(isKitchen ? 'Phiếu bếp' : 'Hóa đơn')} ${esc(data.titleCode)}</title>
-  <style>
-    @page { ${cfg.pageRule} }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0 auto;
-      padding: ${cfg.padding};
-      width: ${cfg.bodyWidth};
-      max-width: 100%;
-      font-family: "Be Vietnam Pro", Arial, Helvetica, sans-serif;
-      font-size: ${cfg.fontSize};
-      line-height: 1.4;
-      color: #000;
-      background: #fff;
-    }
-    .center { text-align: center; }
-    .store { font-size: 1.25em; font-weight: 800; letter-spacing: 0.2px; }
-    .doc-title { font-size: 1.15em; font-weight: 800; margin-top: 4px; text-transform: uppercase; }
-    .table-big { font-size: 1.7em; font-weight: 900; margin: 6px 0 2px; border: 2px solid #000; padding: 4px 6px; display: inline-block; }
-    .muted { font-size: 0.9em; color: #333; }
-    .dash { border-top: 1px dashed #000; margin: 8px 0; }
-    .solid { border-top: 2px solid #000; margin: 8px 0; }
-    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .item { padding: 4px 0; border-bottom: 1px dotted #aaa; }
-    .item:last-child { border-bottom: none; }
-    .k-item { padding: 6px 0; }
-    .k-name { font-size: 1.25em; }
-    .i-name { flex: 1; font-weight: 600; }
-    .i-price { white-space: nowrap; font-weight: 700; }
-    .opt { font-size: 0.88em; color: #222; padding-left: 10px; margin-top: 2px; }
-    .note { font-size: 0.95em; font-weight: 800; padding-left: 10px; margin-top: 2px; }
-    .total-row { font-size: 1.22em; font-weight: 900; margin-top: 4px; }
-    .qr-wrap { text-align: center; margin-top: 10px; }
-    .qr-wrap img { width: 150px; height: 150px; object-fit: contain; }
-    .footer { text-align: center; margin-top: 12px; font-size: 0.88em; }
-    @media print {
-      body { width: ${cfg.bodyWidth}; padding: 0; }
-    }
-  </style>
-</head>
-<body>
-  <div class="center">
+  const copies = data.copies === 2 ? 2 : 1;
+  const singleBody = `<div class="center">
     <div class="store">${esc(data.storeName || 'OrderQR')}</div>
     <div class="doc-title">${isKitchen ? 'PHIẾU BẾP' : 'HÓA ĐƠN THANH TOÁN'}</div>
     ${isKitchen ? `<div class="table-big">${esc(data.tableName || 'MANG ĐI')}</div>` : `<div class="muted">Bàn: <b>${esc(data.tableName || 'Mang đi')}</b></div>`}
@@ -247,7 +204,61 @@ export function buildReceiptHtml(data: PrintReceiptPayload): string {
   `
   }
 
-  ${data.printedBy ? `<div class="footer muted">In bởi: ${esc(data.printedBy)}</div>` : ''}
+  ${data.printedBy ? `<div class="footer muted">In bởi: ${esc(data.printedBy)}</div>` : ''}`;
+
+  const bodyContent =
+    copies === 2
+      ? `<div class="copy-sheet">${singleBody}</div><div class="copy-sheet">${singleBody}<div class="footer muted">(Liên 2 - Quầy / Lưu)</div></div>`
+      : singleBody;
+
+  return `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>${esc(isKitchen ? 'Phiếu bếp' : 'Hóa đơn')} ${esc(data.titleCode)}</title>
+  <style>
+    @page { ${cfg.pageRule} }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0 auto;
+      padding: ${cfg.padding};
+      width: ${cfg.bodyWidth};
+      max-width: 100%;
+      font-family: "Be Vietnam Pro", Arial, Helvetica, sans-serif;
+      font-size: ${cfg.fontSize};
+      line-height: 1.4;
+      color: #000;
+      background: #fff;
+    }
+    .copy-sheet { page-break-after: always; break-after: page; }
+    .copy-sheet:last-child { page-break-after: auto; break-after: auto; }
+    .center { text-align: center; }
+    .store { font-size: 1.25em; font-weight: 800; letter-spacing: 0.2px; }
+    .doc-title { font-size: 1.15em; font-weight: 800; margin-top: 4px; text-transform: uppercase; }
+    .table-big { font-size: 1.7em; font-weight: 900; margin: 6px 0 2px; border: 2px solid #000; padding: 4px 6px; display: inline-block; }
+    .muted { font-size: 0.9em; color: #333; }
+    .dash { border-top: 1px dashed #000; margin: 8px 0; }
+    .solid { border-top: 2px solid #000; margin: 8px 0; }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .item { padding: 4px 0; border-bottom: 1px dotted #aaa; }
+    .item:last-child { border-bottom: none; }
+    .k-item { padding: 6px 0; }
+    .k-name { font-size: 1.25em; }
+    .i-name { flex: 1; font-weight: 600; }
+    .i-price { white-space: nowrap; font-weight: 700; }
+    .opt { font-size: 0.88em; color: #222; padding-left: 10px; margin-top: 2px; }
+    .note { font-size: 0.95em; font-weight: 800; padding-left: 10px; margin-top: 2px; }
+    .total-row { font-size: 1.22em; font-weight: 900; margin-top: 4px; }
+    .qr-wrap { text-align: center; margin-top: 10px; }
+    .qr-wrap img { width: 150px; height: 150px; object-fit: contain; }
+    .footer { text-align: center; margin-top: 12px; font-size: 0.88em; }
+    @media print {
+      body { width: ${cfg.bodyWidth}; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  ${bodyContent}
 </body>
 </html>`;
 }

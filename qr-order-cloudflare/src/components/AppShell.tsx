@@ -54,7 +54,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'accounts', label: 'Tài khoản & Quyền', icon: Shield, requireAccountAdmin: true },
   { id: 'payroll', label: 'Chấm công & Lương', icon: Banknote, requireAdminOrManager: true },
   { id: 'notifications', label: 'Thông báo điện thoại', icon: Bell },
-  { id: 'settings', label: 'Cài đặt quán', icon: Settings, requireAdminOrManager: true },
+  { id: 'settings', label: 'Cài đặt & Máy in', icon: Settings },
   { id: 'stores', label: 'Quản lý Quán', icon: Store, requireSuperAdmin: true },
   { id: 'quota', label: 'Hạn mức', icon: Activity, requireGeneral: true },
   { id: 'backup', label: 'Sao lưu Excel', icon: DatabaseBackup, requireGeneral: true },

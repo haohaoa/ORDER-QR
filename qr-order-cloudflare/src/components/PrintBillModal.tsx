@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bluetooth, Printer, Receipt, UtensilsCrossed, X } from 'lucide-react';
+import { Bluetooth, CheckCircle2, Printer, Receipt, Unlink, UtensilsCrossed, Wifi, X } from 'lucide-react';
 import {
   getSavedPaperSize,
   getSavedPrinterName,
@@ -17,6 +17,8 @@ interface PrintBillModalProps {
   open: boolean;
   onClose: () => void;
   defaultDocType?: PrintDocType;
+  defaultCopies?: 1 | 2;
+  onPrinterChange?: (name: string) => void;
   data: Omit<PrintReceiptPayload, 'docType' | 'paperSize'> | null;
 }
 
@@ -32,6 +34,8 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
   open,
   onClose,
   defaultDocType = 'invoice',
+  defaultCopies = 1,
+  onPrinterChange,
   data,
 }) => {
   const { toast } = useDialog();
@@ -73,15 +77,31 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
       const label = dev.name || dev.id || 'Máy in Bluetooth';
       setSavedPrinterName(label);
       setPrinterName(label);
-      toast(`Đã ghi nhớ máy in: ${label}`, 'success');
+      onPrinterChange?.(label);
+      toast(`Đã kết nối máy in trên thiết bị này: ${label}`, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (!/cancel/i.test(msg)) {
-        toast('Chưa kết nối được máy in Bluetooth. Bạn vẫn có thể bấm In để chọn máy in hệ thống hoặc Lưu PDF.', 'warning');
+        toast('Chưa kết nối được máy in Bluetooth. Bạn vẫn có thể chọn "Dùng máy in Wi-Fi / USB / AirPrint" hoặc Lưu PDF.', 'warning');
       }
     } finally {
       setScanningBt(false);
     }
+  };
+
+  const handleUseSystemPrinter = () => {
+    const label = 'Máy in hệ thống (Wi-Fi / USB / AirPrint)';
+    setSavedPrinterName(label);
+    setPrinterName(label);
+    onPrinterChange?.(label);
+    toast('Đã đánh dấu thiết bị này dùng máy in Wi-Fi / USB / AirPrint!', 'success');
+  };
+
+  const handleDisconnectPrinter = () => {
+    setSavedPrinterName('');
+    setPrinterName('');
+    onPrinterChange?.('');
+    toast('Đã ngắt ghi nhớ máy in trên thiết bị này.', 'info');
   };
 
   const handlePrint = () => {
@@ -90,12 +110,17 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
       ...data,
       docType,
       paperSize,
+      copies: defaultCopies,
       subtotal,
       discount,
       total,
     });
     if (ok) {
-      toast('Đang mở hộp thoại In — chọn máy in của bạn (hoặc chọn Lưu PDF nếu chưa có máy in).', 'info');
+      if (printerName) {
+        toast(`Đang mở hộp thoại In cho: ${printerName}`, 'info');
+      } else {
+        toast('Thiết bị chưa cấu hình máy in — trong hộp thoại vừa mở hãy chọn máy in hoặc "Lưu thành PDF".', 'warning');
+      }
     } else {
       toast('Trình duyệt đang chặn cửa sổ In. Vui lòng cho phép mở popup hoặc nhấn Ctrl+P / menu Chia sẻ → In.', 'warning');
     }
@@ -193,25 +218,75 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
             </div>
           </div>
 
-          {/* Printer helper / Bluetooth quick scan */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
-            <div className="min-w-0">
-              <div className="font-bold text-slate-800 truncate">
-                {printerName ? `Máy in đã nhớ: ${printerName}` : 'Chưa chọn máy in Bluetooth'}
+          {/* Printer status & setup on this device */}
+          <div
+            className={`rounded-2xl border p-3 text-[11px] space-y-2.5 ${
+              printerName
+                ? 'border-emerald-200 bg-emerald-50/70'
+                : 'border-amber-300 bg-amber-50/80'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div
+                  className={`flex items-center gap-1.5 font-extrabold truncate ${
+                    printerName ? 'text-emerald-900' : 'text-amber-950'
+                  }`}
+                >
+                  {printerName ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  ) : (
+                    <Printer className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  )}
+                  <span className="truncate">
+                    {printerName
+                      ? `Đã kết nối: ${printerName}`
+                      : 'Chưa cấu hình máy in trên thiết bị này'}
+                  </span>
+                </div>
+                <div
+                  className={`text-[10px] mt-0.5 leading-relaxed ${
+                    printerName ? 'text-emerald-800' : 'text-amber-900'
+                  }`}
+                >
+                  {printerName
+                    ? 'Thiết bị này đang được đặt làm máy in. Bấm nút In bên dưới để xuất phiếu.'
+                    : 'Kết nối máy in Bluetooth hoặc đánh dấu dùng Wi-Fi / USB / AirPrint. Nếu chưa có máy in, bấm In → chọn Lưu PDF để xem thử.'}
+                </div>
               </div>
-              <div className="text-[10px] text-slate-500">
-                Bấm In để chọn máy in Wi-Fi / USB / AirPrint hoặc Lưu PDF
-              </div>
+              {printerName && (
+                <button
+                  type="button"
+                  onClick={handleDisconnectPrinter}
+                  title="Ngắt kết nối máy in"
+                  className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                >
+                  <Unlink className="h-3 w-3" /> Hủy
+                </button>
+              )}
             </div>
-            <button
-              type="button"
-              disabled={scanningBt}
-              onClick={() => void handleFindBluetoothPrinter()}
-              className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-sky-700 hover:bg-sky-50 disabled:opacity-60 cursor-pointer"
-            >
-              <Bluetooth className="h-3.5 w-3.5" />
-              {scanningBt ? 'Đang tìm...' : 'Tìm máy in'}
-            </button>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={scanningBt}
+                onClick={() => void handleFindBluetoothPrinter()}
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-sky-700 hover:bg-sky-50 disabled:opacity-60 cursor-pointer"
+              >
+                <Bluetooth className="h-3.5 w-3.5" />
+                {scanningBt ? 'Đang tìm...' : 'Tìm máy in Bluetooth'}
+              </button>
+              {!printerName && (
+                <button
+                  type="button"
+                  onClick={handleUseSystemPrinter}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Wifi className="h-3.5 w-3.5" />
+                  Dùng Wi-Fi / USB / AirPrint
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Live Preview */}
