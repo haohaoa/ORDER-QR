@@ -7,6 +7,7 @@ import {
   Download,
   LocateFixed,
   MapPin,
+  Pencil,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -70,6 +71,14 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
     deduction: number;
     note: string;
   } | null>(null);
+
+  // Modal cập nhật mức lương theo giờ (₫/giờ) cho nhân viên
+  const [editingRate, setEditingRate] = useState<{
+    row: PayrollStaffRow;
+    rate: number;
+    recalcMonth: boolean;
+  } | null>(null);
+  const [savingRate, setSavingRate] = useState(false);
 
   const loadData = async (m = month) => {
     setLoading(true);
@@ -204,6 +213,28 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
     toast(`Đã lưu ngày trả lương: ngày ${payDay} hàng tháng!`, 'success');
   };
 
+  const handleSaveRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRate) return;
+    const rate = Math.max(0, Math.round(Number(editingRate.rate || 0)));
+    setSavingRate(true);
+    const res = await apiRequest<{ updatedShifts?: number }>('updateStaffHourlyRate', {
+      userId: editingRate.row.userId,
+      hourlyRate: rate,
+      month,
+      recalcMonth: editingRate.recalcMonth,
+    });
+    setSavingRate(false);
+    if (!res.ok) {
+      toast(res.error || 'Không thể cập nhật lương giờ', 'error');
+      return;
+    }
+    const extra = res.updatedShifts ? ` (đã tính lại ${res.updatedShifts} ca)` : '';
+    toast(`Đã lưu lương ${formatVnd(rate)}/giờ cho ${editingRate.row.fullName}${extra}!`, 'success');
+    setEditingRate(null);
+    void loadData(month);
+  };
+
   const handleConfirmPay = async (e: React.FormEvent, status: 'paid' | 'unpaid') => {
     e.preventDefault();
     if (!paying) return;
@@ -267,6 +298,11 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const missingRateCount = useMemo(
+    () => staffSummary.filter((r) => r.hourlyRate <= 0).length,
+    [staffSummary]
+  );
 
   const totals = useMemo(() => {
     const onShift = staffSummary.filter((s) => s.isOnShift).length;
@@ -677,14 +713,23 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
 
       {/* View 1: Payroll Summary Table */}
       {viewMode === 'summary' ? (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="space-y-3">
+          {isManager && missingRateCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+              <div>
+                <b>Có {missingRateCount} nhân viên chưa có mức lương/giờ</b> nên chưa tính được tiền công. Bấm nút{' '}
+                <b>Đặt lương</b> ngay ở từng dòng bên dưới để cập nhật.
+              </div>
+            </div>
+          )}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
           <div className="overflow-x-auto thin-scroll">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-3 font-bold">Nhân viên</th>
                   <th className="px-3 py-3 font-bold text-right">Ca / Giờ</th>
-                  <th className="px-3 py-3 font-bold text-right">Lương giờ</th>
+                  <th className="px-3 py-3 font-bold text-right">Lương/giờ &amp; Tạm tính</th>
                   <th className="px-3 py-3 font-bold text-right">Thưởng / Phạt</th>
                   <th className="px-3 py-3 font-bold text-right">Thực nhận</th>
                   <th className="px-3 py-3 font-bold">Trạng thái</th>
@@ -705,20 +750,43 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
                       </div>
                       <div className="text-[11px] text-slate-400">{row.email}</div>
                     </td>
-                    <td className="px-3 py-3 text-right whitespace-nowrap">
+                    <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums">
                       <b className="text-slate-800">{(row.totalMinutes / 60).toFixed(1)}h</b>
                       <div className="text-[10px] text-slate-400">{row.shifts} ca</div>
                     </td>
-                    <td className="px-3 py-3 text-right whitespace-nowrap text-slate-600">
-                      {formatVnd(row.totalEarned)}
-                      <div className="text-[10px] text-slate-400">{formatVnd(row.hourlyRate)}/h</div>
+                    <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums">
+                      <div className="font-semibold text-slate-700">{formatVnd(row.totalEarned)}</div>
+                      {isManager ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingRate({
+                              row,
+                              rate: row.hourlyRate > 0 ? row.hourlyRate : 25000,
+                              recalcMonth: true,
+                            })
+                          }
+                          className={`mt-0.5 inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
+                            row.hourlyRate > 0
+                              ? 'bg-slate-100 text-slate-700 hover:bg-amber-100 hover:text-amber-900'
+                              : 'bg-amber-200 text-amber-950 hover:bg-amber-300'
+                          }`}
+                        >
+                          <Pencil className="h-2.5 w-2.5" />
+                          {row.hourlyRate > 0 ? `${formatVnd(row.hourlyRate)}/h` : 'Đặt lương/h'}
+                        </button>
+                      ) : (
+                        <div className="text-[10px] text-slate-400">
+                          {row.hourlyRate > 0 ? `${formatVnd(row.hourlyRate)}/h` : 'Chưa đặt lương/h'}
+                        </div>
+                      )}
                     </td>
-                    <td className="px-3 py-3 text-right whitespace-nowrap">
+                    <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums">
                       {row.bonus > 0 && <div className="text-emerald-700 font-bold">+{formatVnd(row.bonus)}</div>}
                       {row.deduction > 0 && <div className="text-rose-600 font-bold">-{formatVnd(row.deduction)}</div>}
                       {row.bonus === 0 && row.deduction === 0 && <span className="text-slate-300">—</span>}
                     </td>
-                    <td className="px-3 py-3 text-right whitespace-nowrap text-sm font-black text-amber-700">
+                    <td className="px-3 py-3 text-right whitespace-nowrap text-sm font-black text-amber-700 tabular-nums">
                       {formatVnd(row.finalAmount)}
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap">
@@ -734,19 +802,35 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
                     </td>
                     {isManager && (
                       <td className="px-4 py-3 text-right whitespace-nowrap">
-                        <button
-                          onClick={() =>
-                            setPaying({
-                              row,
-                              bonus: row.bonus,
-                              deduction: row.deduction,
-                              note: row.payNote,
-                            })
-                          }
-                          className="rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-600 cursor-pointer"
-                        >
-                          {row.payStatus === 'paid' ? 'Xem / Sửa' : 'Chốt trả'}
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingRate({
+                                row,
+                                rate: row.hourlyRate > 0 ? row.hourlyRate : 25000,
+                                recalcMonth: true,
+                              })
+                            }
+                            className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            {row.hourlyRate > 0 ? 'Sửa lương' : 'Đặt lương'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPaying({
+                                row,
+                                bonus: row.bonus,
+                                deduction: row.deduction,
+                                note: row.payNote,
+                              })
+                            }
+                            className="rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-600 cursor-pointer"
+                          >
+                            {row.payStatus === 'paid' ? 'Xem / Sửa' : 'Chốt trả'}
+                          </button>
+                        </div>
                       </td>
                     )}
                   </tr>
@@ -760,6 +844,7 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
                 )}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       ) : (
@@ -813,6 +898,113 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* Modal Cập nhật lương theo giờ (₫/giờ) */}
+      {editingRate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-sm">
+          <form
+            onSubmit={(e) => void handleSaveRate(e)}
+            className="w-full max-w-md rounded-3xl bg-white p-5 sm:p-6 shadow-2xl space-y-4 border border-slate-200"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase text-amber-700">
+                  Mức lương theo giờ
+                </div>
+                <h3 className="text-lg font-extrabold text-slate-900">{editingRate.row.fullName}</h3>
+                <div className="text-xs text-slate-500">{editingRate.row.email}</div>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng"
+                onClick={() => setEditingRate(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Lương mỗi giờ (VNĐ / giờ)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={1000}
+                required
+                value={editingRate.rate}
+                onChange={(e) =>
+                  setEditingRate({
+                    ...editingRate,
+                    rate: Math.max(0, Number(e.target.value || 0)),
+                  })
+                }
+                placeholder="VD: 25000"
+                className="w-full h-11 rounded-xl border border-slate-300 px-3 text-base font-extrabold text-slate-900 tabular-nums"
+                autoFocus
+              />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {[20000, 25000, 30000, 35000, 40000, 50000].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setEditingRate({ ...editingRate, rate: preset })}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer tabular-nums ${
+                      editingRate.rate === preset
+                        ? 'border-amber-500 bg-amber-100 text-amber-950'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {formatVnd(preset)}/h
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editingRate.recalcMonth}
+                onChange={(e) =>
+                  setEditingRate({ ...editingRate, recalcMonth: e.target.checked })
+                }
+                className="mt-0.5"
+              />
+              <span>
+                Tính lại tiền cho các ca đã hoàn thành trong tháng <b>{month}</b> (đang có{' '}
+                <b>{(editingRate.row.totalMinutes / 60).toFixed(1)} giờ</b>).
+              </span>
+            </label>
+
+            <div className="flex items-baseline justify-between rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3">
+              <span className="text-xs font-bold text-amber-900">Tạm tính tháng {month}</span>
+              <span className="text-lg font-black text-amber-800 tabular-nums">
+                {formatVnd(
+                  Math.round((editingRate.row.totalMinutes / 60) * Math.max(0, editingRate.rate || 0))
+                )}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setEditingRate(null)}
+                className="h-11 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={savingRate}
+                className="h-11 rounded-xl bg-amber-400 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-60 cursor-pointer shadow-xs"
+              >
+                {savingRate ? 'Đang lưu...' : 'Lưu lương giờ'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

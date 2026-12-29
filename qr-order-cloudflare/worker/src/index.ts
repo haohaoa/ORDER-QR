@@ -2114,6 +2114,51 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       return { ok: true, payDay, payrollNote };
     }
 
+    case 'updateStaffHourlyRate': {
+      if (requireAdmin()) return requireAdmin()!;
+      const targetUserId = String(payload.userId || '').trim();
+      const hourlyRate = Math.max(0, Math.round(Number(payload.hourlyRate || 0)));
+      const recalcMonth = String(payload.month || '').trim();
+      const shouldRecalc = Boolean(payload.recalcMonth);
+      if (!targetUserId) return { ok: false, error: 'Thiếu mã nhân viên.' };
+
+      const emp = await env.DB.prepare('SELECT id, fullName FROM Users WHERE id = ? AND storeId = ?')
+        .bind(targetUserId, sid)
+        .first<{ id: string; fullName: string }>();
+      if (!emp) return { ok: false, error: 'Không tìm thấy nhân viên trong quán này.' };
+
+      const now = nowIso();
+      await env.DB.prepare('UPDATE Users SET hourlyRate = ?, updatedAt = ? WHERE id = ? AND storeId = ?')
+        .bind(hourlyRate, now, targetUserId, sid)
+        .run();
+
+      let updatedShifts = 0;
+      if (shouldRecalc && /^\d{4}-\d{2}$/.test(recalcMonth)) {
+        const res = await env.DB.prepare(
+          `UPDATE AttendanceLogs
+           SET hourlyRate = ?,
+               earnedAmount = CASE WHEN checkOutAt != '' AND durationMinutes > 0 THEN ROUND((durationMinutes / 60.0) * ?) ELSE 0 END,
+               updatedAt = ?
+           WHERE storeId = ? AND userId = ? AND checkInAt LIKE ?`
+        )
+          .bind(hourlyRate, hourlyRate, now, sid, targetUserId, `${recalcMonth}%`)
+          .run();
+        updatedShifts = Number((res as { meta?: { changes?: number } }).meta?.changes || 0);
+      }
+
+      await logAudit(
+        env,
+        user,
+        'USER_RATE_UPDATE',
+        'user',
+        targetUserId,
+        `Cập nhật lương giờ cho ${emp.fullName}: ${formatVnd(hourlyRate)}/giờ${updatedShifts > 0 ? ` (tính lại ${updatedShifts} ca)` : ''}`,
+        '',
+        sid
+      );
+      return { ok: true, userId: targetUserId, hourlyRate, updatedShifts };
+    }
+
     case 'markPayrollPaid': {
       if (requireAdmin()) return requireAdmin()!;
       const empId = String(payload.userId || '');
