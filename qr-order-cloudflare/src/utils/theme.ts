@@ -16,6 +16,7 @@ export function getInitialTheme(): ThemeMode {
 
 export function applyTheme(theme: ThemeMode): void {
   const root = document.documentElement;
+  root.setAttribute('data-theme-switching', 'true');
   if (theme === 'dark') {
     root.classList.add('dark');
   } else {
@@ -23,8 +24,13 @@ export function applyTheme(theme: ThemeMode): void {
   }
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', theme === 'dark' ? '#0f172a' : '#ffffff');
+    metaTheme.setAttribute('content', theme === 'dark' ? '#0b1120' : '#ffffff');
   }
+  // Force reflow rồi gỡ flag ở frame kế tiếp để đổi Sáng/Tối tức thì, không chớp màu loang lổ
+  void document.body.offsetHeight;
+  requestAnimationFrame(() => {
+    root.removeAttribute('data-theme-switching');
+  });
 }
 
 export function useTheme() {

@@ -619,7 +619,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 key={item.id}
                 onClick={() => onSelectTab(item.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-200 cursor-pointer ${
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-[color,background-color,box-shadow,transform] duration-180 cursor-pointer ${
                   active
                     ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
                     : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
@@ -679,7 +679,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <b className="text-amber-700">{getUserRoleLabel(user)}</b>
                 {' - '}
                 <span className="font-semibold text-slate-700">{user.fullName}</span>
-                <span className="hidden md:inline text-slate-400">
+                <span className="hidden md:inline text-slate-400 tabular-nums">
                   {' '}• Đồng bộ {lastSyncedAt ? formatTimeShort(lastSyncedAt) : '—'}
                 </span>
               </p>
@@ -803,12 +803,12 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 key={item.id}
                 onClick={() => onSelectTab(item.id)}
-                className={`relative flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition-colors duration-200 cursor-pointer ${
+                className={`relative flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition-[color,background-color,transform] duration-180 cursor-pointer ${
                   active ? 'text-amber-600 bg-amber-50/90' : 'text-slate-500 hover:text-slate-700'
                 }`}
               >
                 {active && (
-                  <span className="absolute -top-1.5 h-0.5 w-6 rounded-full bg-amber-500" />
+                  <span className="absolute -top-1.5 h-0.5 w-7 rounded-full bg-amber-500" />
                 )}
                 <Icon className="h-4 w-4" />
                 <span className="truncate">{SHORT_LABELS[item.id] || item.label}</span>
