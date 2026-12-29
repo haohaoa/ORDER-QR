@@ -200,6 +200,15 @@ textarea {
   transition: border-color 180ms var(--ease-native), box-shadow 180ms var(--ease-native), background-color 180ms var(--ease-native);
 }
 
+/* Chặn triệt để lỗi iPhone Safari tự động phóng to (auto-zoom) khi chạm vào ô nhập liệu < 16px */
+@media screen and (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 /* Cảnh báo nhấp nháy nhẹ cho bàn có đơn CHƯA DUYỆT */
 @keyframes pendingTableGlow {
   0%, 100% {
