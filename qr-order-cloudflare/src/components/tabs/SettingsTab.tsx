@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import {
-  AlertTriangle,
   Bluetooth,
+  Check,
   CheckCircle2,
   Eye,
   Moon,
+  Pencil,
   Printer,
   RotateCcw,
   Sun,
@@ -13,6 +14,7 @@ import {
   Unlink,
   UtensilsCrossed,
   Wifi,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_APP_PREFS,
@@ -22,11 +24,14 @@ import {
   saveAppPrefs,
   type AppPrefs,
 } from '../../utils/appPrefs';
+import { formatDateTime } from '../../utils/format';
 import {
-  getSavedPrinterName,
+  clearSavedPrinter,
+  getSavedPrinterInfo,
   setSavedPaperSize,
-  setSavedPrinterName,
+  setSavedPrinterInfo,
   type PrintPaperSize,
+  type SavedPrinterInfo,
 } from '../../utils/printReceipt';
 import { useTheme } from '../../utils/theme';
 import { useDialog } from '../AppDialogProvider';
@@ -48,9 +53,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
   const { theme, toggleTheme } = useTheme();
   const { toast } = useDialog();
   const [prefs, setPrefs] = useState<AppPrefs>(getAppPrefs);
-  const [printerName, setPrinterName] = useState<string>(getSavedPrinterName);
+  const [printerInfo, setPrinterInfo] = useState<SavedPrinterInfo | null>(getSavedPrinterInfo);
   const [scanningBt, setScanningBt] = useState(false);
   const [testModalOpen, setTestModalOpen] = useState(false);
+  const [editingPrinterName, setEditingPrinterName] = useState(false);
+  const [draftPrinterName, setDraftPrinterName] = useState('');
+
+  React.useEffect(() => {
+    const syncPrinter = () => setPrinterInfo(getSavedPrinterInfo());
+    window.addEventListener('orderqr-printer-changed', syncPrinter);
+    return () => window.removeEventListener('orderqr-printer-changed', syncPrinter);
+  }, []);
+
+  const printerName = printerInfo?.name || '';
 
   const update = (patch: Partial<AppPrefs>) => {
     const next = { ...prefs, ...patch };
@@ -82,9 +97,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
     try {
       const dev = await nav.bluetooth.requestDevice({ acceptAllDevices: true });
       const label = dev.name || dev.id || 'Máy in Bluetooth';
-      setSavedPrinterName(label);
-      setPrinterName(label);
-      toast(`Đã kết nối máy in trên thiết bị này: ${label}`, 'success');
+      const info: SavedPrinterInfo = {
+        name: label,
+        type: 'bluetooth',
+        connectedAt: new Date().toISOString(),
+        deviceId: dev.id || undefined,
+      };
+      setSavedPrinterInfo(info);
+      setPrinterInfo(info);
+      toast(`Đã kết nối máy in: ${label}`, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (!/cancel/i.test(msg)) {
@@ -97,14 +118,40 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
 
   const handleUseSystemPrinter = () => {
     const label = 'Máy in hệ thống (Wi-Fi / USB / AirPrint)';
-    setSavedPrinterName(label);
-    setPrinterName(label);
-    toast('Đã đánh dấu thiết bị này làm máy in (Wi-Fi / USB / AirPrint)!', 'success');
+    const info: SavedPrinterInfo = {
+      name: label,
+      type: 'system',
+      connectedAt: new Date().toISOString(),
+    };
+    setSavedPrinterInfo(info);
+    setPrinterInfo(info);
+    setDraftPrinterName(label);
+    setEditingPrinterName(true);
+    toast(`Đã đánh dấu thiết bị này làm máy in! Bạn có thể đổi tên dễ nhớ (ví dụ: Xprinter Bếp).`, 'success');
+  };
+
+  const handleSavePrinterName = () => {
+    const clean = draftPrinterName.trim();
+    if (!clean) {
+      toast('Vui lòng nhập tên máy in.', 'warning');
+      return;
+    }
+    const next: SavedPrinterInfo = {
+      name: clean,
+      type: printerInfo?.type || 'system',
+      connectedAt: printerInfo?.connectedAt || new Date().toISOString(),
+      deviceId: printerInfo?.deviceId,
+    };
+    setSavedPrinterInfo(next);
+    setPrinterInfo(next);
+    setEditingPrinterName(false);
+    toast(`Đã lưu tên máy in: ${clean}`, 'success');
   };
 
   const handleDisconnectPrinter = () => {
-    setSavedPrinterName('');
-    setPrinterName('');
+    clearSavedPrinter();
+    setPrinterInfo(null);
+    setEditingPrinterName(false);
     if (prefs.autoPrintKitchen) {
       update({ autoPrintKitchen: false });
     }
@@ -283,40 +330,103 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
         {/* Device-scoped printer connection status */}
         <div
           className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 ${
-            printerName
+            printerInfo
               ? 'border-emerald-200 bg-emerald-50/75'
               : 'border-amber-300 bg-amber-50/80'
           }`}
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1 space-y-1">
               <div
                 className={`flex items-center gap-1.5 text-xs font-extrabold ${
-                  printerName ? 'text-emerald-900' : 'text-amber-950'
+                  printerInfo ? 'text-emerald-900' : 'text-amber-950'
                 }`}
               >
-                {printerName ? (
+                {printerInfo ? (
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                 ) : (
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                  <Printer className="h-4 w-4 shrink-0 text-amber-600" />
                 )}
                 <span>
-                  {printerName
-                    ? `Thiết bị này đã kết nối: ${printerName}`
+                  {printerInfo
+                    ? 'Thiết bị này đã kết nối máy in'
                     : 'Chưa kết nối máy in trên thiết bị này'}
                 </span>
               </div>
-              <p
-                className={`text-[11px] mt-1 leading-relaxed ${
-                  printerName ? 'text-emerald-800' : 'text-amber-900'
-                }`}
-              >
-                {printerName
-                  ? 'Máy nào kết nối thì máy đó sẽ dùng để in. Khi bật "Tự động in", chỉ thiết bị này mới tự xuất phiếu khi đơn được duyệt.'
-                  : 'Mỗi điện thoại/máy tính cài độc lập. Kết nối máy in trên máy đặt tại Bếp / Quầy để in phiếu bếp, tem dán ly hoặc hóa đơn.'}
-              </p>
+
+              {printerInfo ? (
+                <div className="rounded-xl border border-emerald-200 bg-white px-3 py-2.5 space-y-1.5">
+                  {editingPrinterName ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={draftPrinterName}
+                        onChange={(e) => setDraftPrinterName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSavePrinterName();
+                          if (e.key === 'Escape') setEditingPrinterName(false);
+                        }}
+                        placeholder="VD: Xprinter XP-80C Bếp, Epson Quầy pha chế..."
+                        className="h-9 flex-1 min-w-[180px] rounded-lg border border-emerald-300 px-2.5 text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-emerald-400"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSavePrinterName}
+                        className="h-9 inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5" /> Lưu
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingPrinterName(false)}
+                        className="h-9 inline-flex items-center rounded-lg border border-slate-200 px-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold uppercase text-slate-400">Tên thiết bị đã kết nối</div>
+                        <div className="text-sm font-black text-slate-900 break-words">{printerName}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftPrinterName(printerName);
+                          setEditingPrinterName(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3" /> Đổi tên
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-extrabold text-emerald-900">
+                      {printerInfo.type === 'bluetooth' ? 'Kết nối: Bluetooth' : 'Kết nối: Wi-Fi / USB / AirPrint'}
+                    </span>
+                    {printerInfo.connectedAt && (
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">
+                        Lúc: {formatDateTime(printerInfo.connectedAt)}
+                      </span>
+                    )}
+                    {printerInfo.deviceId && (
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-slate-600 break-all">
+                        ID: {printerInfo.deviceId}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-amber-900 leading-relaxed">
+                  Mỗi điện thoại/máy tính cài độc lập. Kết nối máy in trên máy đặt tại Bếp / Quầy để in phiếu bếp, tem dán ly hoặc hóa đơn.
+                </p>
+              )}
             </div>
-            {printerName && (
+            {printerInfo && (
               <button
                 type="button"
                 onClick={handleDisconnectPrinter}
@@ -350,7 +460,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
 
         {/* Warning note required by user */}
         <div className="flex items-start gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+          <Printer className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
           <div className="leading-relaxed">
             <b>Lưu ý quan trọng:</b> Để đơn vừa duyệt tự động in ra ngay lập tức,{' '}
             <b>cần có 1 điện thoại hoặc máy tính đặt tại quầy/bếp luôn mở sẵn OrderQR và kết nối sẵn với máy in</b>{' '}
@@ -459,7 +569,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
         onClose={() => setTestModalOpen(false)}
         defaultDocType={prefs.kitchenPrintMode}
         defaultCopies={prefs.kitchenCopies}
-        onPrinterChange={(name) => setPrinterName(name)}
+        onPrinterChange={() => setPrinterInfo(getSavedPrinterInfo())}
         data={testPrintData}
       />
     </div>

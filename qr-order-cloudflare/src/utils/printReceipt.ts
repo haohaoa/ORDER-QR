@@ -269,21 +269,97 @@ export function buildReceiptHtml(data: PrintReceiptPayload): string {
  */
 const PRINT_SHEET_ID = 'orderqr-print-sheet';
 const PRINTER_NAME_KEY = 'orderqr_last_printer_name';
+const PRINTER_INFO_KEY = 'orderqr_last_printer_info_v1';
 
-export function getSavedPrinterName(): string {
+export type PrinterConnectionType = 'bluetooth' | 'system';
+
+export interface SavedPrinterInfo {
+  name: string;
+  type: PrinterConnectionType;
+  connectedAt: string;
+  deviceId?: string;
+}
+
+function notifyPrinterChanged(): void {
   try {
-    return localStorage.getItem(PRINTER_NAME_KEY) || '';
+    window.dispatchEvent(new CustomEvent('orderqr-printer-changed'));
   } catch {
-    return '';
+    // ignore
   }
 }
 
-export function setSavedPrinterName(name: string): void {
+export function getSavedPrinterInfo(): SavedPrinterInfo | null {
   try {
-    if (name.trim()) localStorage.setItem(PRINTER_NAME_KEY, name.trim());
-    else localStorage.removeItem(PRINTER_NAME_KEY);
+    const raw = localStorage.getItem(PRINTER_INFO_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SavedPrinterInfo>;
+      if (parsed && typeof parsed.name === 'string' && parsed.name.trim()) {
+        return {
+          name: parsed.name.trim(),
+          type: parsed.type === 'bluetooth' ? 'bluetooth' : 'system',
+          connectedAt: parsed.connectedAt || '',
+          deviceId: parsed.deviceId || undefined,
+        };
+      }
+    }
+    const legacy = localStorage.getItem(PRINTER_NAME_KEY) || '';
+    if (legacy.trim()) {
+      return {
+        name: legacy.trim(),
+        type: /wi-fi|usb|airprint|hệ thống/i.test(legacy) ? 'system' : 'bluetooth',
+        connectedAt: '',
+      };
+    }
   } catch {
     // ignore
+  }
+  return null;
+}
+
+export function setSavedPrinterInfo(info: SavedPrinterInfo): void {
+  try {
+    const clean: SavedPrinterInfo = {
+      name: info.name.trim(),
+      type: info.type,
+      connectedAt: info.connectedAt || new Date().toISOString(),
+      deviceId: info.deviceId || undefined,
+    };
+    if (clean.name) {
+      localStorage.setItem(PRINTER_NAME_KEY, clean.name);
+      localStorage.setItem(PRINTER_INFO_KEY, JSON.stringify(clean));
+    } else {
+      localStorage.removeItem(PRINTER_NAME_KEY);
+      localStorage.removeItem(PRINTER_INFO_KEY);
+    }
+  } catch {
+    // ignore
+  }
+  notifyPrinterChanged();
+}
+
+export function clearSavedPrinter(): void {
+  try {
+    localStorage.removeItem(PRINTER_NAME_KEY);
+    localStorage.removeItem(PRINTER_INFO_KEY);
+  } catch {
+    // ignore
+  }
+  notifyPrinterChanged();
+}
+
+export function getSavedPrinterName(): string {
+  return getSavedPrinterInfo()?.name || '';
+}
+
+export function setSavedPrinterName(name: string): void {
+  if (name.trim()) {
+    setSavedPrinterInfo({
+      name: name.trim(),
+      type: /wi-fi|usb|airprint|hệ thống/i.test(name) ? 'system' : 'bluetooth',
+      connectedAt: new Date().toISOString(),
+    });
+  } else {
+    clearSavedPrinter();
   }
 }
 

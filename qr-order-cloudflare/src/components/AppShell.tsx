@@ -17,6 +17,7 @@ import {
   MapPin,
   Moon,
   MoreHorizontal,
+  Printer,
   QrCode,
   RefreshCw,
   Settings,
@@ -29,6 +30,7 @@ import {
 import type { AppTab, User } from '../types';
 import { apiRequest } from '../services/api';
 import { formatTimeShort, formatVnd, getUserRoleLabel } from '../utils/format';
+import { getSavedPrinterInfo, type SavedPrinterInfo } from '../utils/printReceipt';
 import { useTheme } from '../utils/theme';
 import { useDialog } from './AppDialogProvider';
 import { BrandLogo } from './BrandLogo';
@@ -113,7 +115,18 @@ export const AppShell: React.FC<AppShellProps> = ({
     radius: number;
     minutesOut: number;
   } | null>(null);
+  const [connectedPrinter, setConnectedPrinter] = useState<SavedPrinterInfo | null>(() => getSavedPrinterInfo());
   const { theme, toggleTheme } = useTheme();
+
+  useEffect(() => {
+    const syncPrinter = () => setConnectedPrinter(getSavedPrinterInfo());
+    window.addEventListener('orderqr-printer-changed', syncPrinter);
+    window.addEventListener('storage', syncPrinter);
+    return () => {
+      window.removeEventListener('orderqr-printer-changed', syncPrinter);
+      window.removeEventListener('storage', syncPrinter);
+    };
+  }, []);
   const { confirm, toast } = useDialog();
   const mainRef = useRef<HTMLElement | null>(null);
   const kickedRef = useRef(false);
@@ -674,6 +687,18 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {connectedPrinter && (
+              <button
+                type="button"
+                onClick={() => onSelectTab('settings')}
+                title={`Máy in đã kết nối: ${connectedPrinter.name} (Bấm để kiểm tra)`}
+                className="inline-flex h-11 sm:h-9 items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 sm:px-3 text-xs font-bold text-emerald-900 hover:bg-emerald-100 transition cursor-pointer max-w-[160px] sm:max-w-[210px]"
+              >
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 animate-pulse" />
+                <Printer className="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 text-emerald-700" />
+                <span className="hidden sm:inline truncate">{connectedPrinter.name}</span>
+              </button>
+            )}
             <button
               onClick={toggleTheme}
               aria-label={theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}

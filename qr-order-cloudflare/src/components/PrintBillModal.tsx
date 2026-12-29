@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
 import { Bluetooth, CheckCircle2, Printer, Receipt, Unlink, UtensilsCrossed, Wifi, X } from 'lucide-react';
 import {
+  clearSavedPrinter,
   getSavedPaperSize,
-  getSavedPrinterName,
+  getSavedPrinterInfo,
   printReceipt,
   setSavedPaperSize,
-  setSavedPrinterName,
+  setSavedPrinterInfo,
   type PrintDocType,
   type PrintPaperSize,
   type PrintReceiptPayload,
+  type SavedPrinterInfo,
 } from '../utils/printReceipt';
 import { formatDateTime, formatVnd } from '../utils/format';
 import { useDialog } from './AppDialogProvider';
@@ -41,15 +43,23 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
   const { toast } = useDialog();
   const [docType, setDocType] = useState<PrintDocType>(defaultDocType);
   const [paperSize, setPaperSize] = useState<PrintPaperSize>(getSavedPaperSize);
-  const [printerName, setPrinterName] = useState<string>(getSavedPrinterName);
+  const [printerInfo, setPrinterInfo] = useState<SavedPrinterInfo | null>(getSavedPrinterInfo);
   const [scanningBt, setScanningBt] = useState(false);
 
   React.useEffect(() => {
     if (open) {
       setDocType(defaultDocType);
-      setPrinterName(getSavedPrinterName());
+      setPrinterInfo(getSavedPrinterInfo());
     }
   }, [open, defaultDocType]);
+
+  React.useEffect(() => {
+    const syncPrinter = () => setPrinterInfo(getSavedPrinterInfo());
+    window.addEventListener('orderqr-printer-changed', syncPrinter);
+    return () => window.removeEventListener('orderqr-printer-changed', syncPrinter);
+  }, []);
+
+  const printerName = printerInfo?.name || '';
 
   if (!open || !data) return null;
 
@@ -75,10 +85,16 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
     try {
       const dev = await nav.bluetooth.requestDevice({ acceptAllDevices: true });
       const label = dev.name || dev.id || 'Máy in Bluetooth';
-      setSavedPrinterName(label);
-      setPrinterName(label);
+      const info: SavedPrinterInfo = {
+        name: label,
+        type: 'bluetooth',
+        connectedAt: new Date().toISOString(),
+        deviceId: dev.id || undefined,
+      };
+      setSavedPrinterInfo(info);
+      setPrinterInfo(info);
       onPrinterChange?.(label);
-      toast(`Đã kết nối máy in trên thiết bị này: ${label}`, 'success');
+      toast(`Đã kết nối máy in: ${label}`, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (!/cancel/i.test(msg)) {
@@ -91,17 +107,22 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
 
   const handleUseSystemPrinter = () => {
     const label = 'Máy in hệ thống (Wi-Fi / USB / AirPrint)';
-    setSavedPrinterName(label);
-    setPrinterName(label);
+    const info: SavedPrinterInfo = {
+      name: label,
+      type: 'system',
+      connectedAt: new Date().toISOString(),
+    };
+    setSavedPrinterInfo(info);
+    setPrinterInfo(info);
     onPrinterChange?.(label);
-    toast('Đã đánh dấu thiết bị này dùng máy in Wi-Fi / USB / AirPrint!', 'success');
+    toast(`Đã đánh dấu thiết bị này dùng: ${label}`, 'success');
   };
 
   const handleDisconnectPrinter = () => {
-    setSavedPrinterName('');
-    setPrinterName('');
+    clearSavedPrinter();
+    setPrinterInfo(null);
     onPrinterChange?.('');
-    toast('Đã ngắt ghi nhớ máy in trên thiết bị này.', 'info');
+    toast('Đã ngắt kết nối máy in trên thiết bị này.', 'info');
   };
 
   const handlePrint = () => {
@@ -244,6 +265,23 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
                       : 'Chưa cấu hình máy in trên thiết bị này'}
                   </span>
                 </div>
+                {printerInfo && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-emerald-900">
+                    <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 font-bold">
+                      {printerInfo.type === 'bluetooth' ? 'Bluetooth' : 'Wi-Fi / USB / AirPrint'}
+                    </span>
+                    {printerInfo.connectedAt && (
+                      <span className="text-emerald-700">
+                        Lúc {formatDateTime(printerInfo.connectedAt)}
+                      </span>
+                    )}
+                    {printerInfo.deviceId && (
+                      <span className="text-emerald-700 font-mono truncate max-w-[160px]">
+                        ID: {printerInfo.deviceId}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div
                   className={`text-[10px] mt-0.5 leading-relaxed ${
                     printerName ? 'text-emerald-800' : 'text-amber-900'
