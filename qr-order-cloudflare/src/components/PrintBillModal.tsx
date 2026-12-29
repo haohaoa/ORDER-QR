@@ -23,8 +23,9 @@ interface PrintBillModalProps {
 const PAPER_OPTIONS: { id: PrintPaperSize; label: string; desc: string }[] = [
   { id: '80mm', label: '80mm', desc: 'Nhiệt lớn' },
   { id: '58mm', label: '58mm', desc: 'Nhiệt nhỏ' },
-  { id: 'A5', label: 'A5', desc: 'Giấy thường' },
-  { id: 'A4', label: 'A4', desc: 'Giấy lớn' },
+  { id: '50x30', label: '50×30', desc: 'Tem dán ly' },
+  { id: 'A5', label: 'A5', desc: 'Thường' },
+  { id: 'A4', label: 'A4', desc: 'Lớn' },
 ];
 
 export const PrintBillModal: React.FC<PrintBillModalProps> = ({
@@ -49,6 +50,7 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
   if (!open || !data) return null;
 
   const isKitchen = docType === 'kitchen';
+  const isCupLabel = docType === 'cup_label';
   const totalQty = data.items.reduce((s, it) => s + Number(it.quantity || 1), 0);
   const subtotal =
     data.subtotal !== undefined
@@ -126,35 +128,50 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
         {/* Scrollable body */}
         <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4 thin-scroll">
           {/* Doc type switch */}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => setDocType('invoice')}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold cursor-pointer transition ${
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border py-2.5 text-[11px] font-bold cursor-pointer transition ${
                 docType === 'invoice'
                   ? 'border-slate-900 bg-slate-900 text-white'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              <Receipt className="h-4 w-4" /> Hóa đơn khách
+              <Receipt className="h-3.5 w-3.5" /> Hóa đơn
             </button>
             <button
               type="button"
               onClick={() => setDocType('kitchen')}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold cursor-pointer transition ${
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border py-2.5 text-[11px] font-bold cursor-pointer transition ${
                 docType === 'kitchen'
                   ? 'border-amber-500 bg-amber-500 text-slate-950'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              <UtensilsCrossed className="h-4 w-4" /> Phiếu bếp
+              <UtensilsCrossed className="h-3.5 w-3.5" /> Phiếu bếp
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDocType('cup_label');
+                setPaperSize('50x30');
+                setSavedPaperSize('50x30');
+              }}
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border py-2.5 text-[11px] font-bold cursor-pointer transition ${
+                docType === 'cup_label'
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Printer className="h-3.5 w-3.5" /> Tem dán ly
             </button>
           </div>
 
           {/* Paper size selector */}
           <div>
             <div className="text-[11px] font-bold uppercase text-slate-500 mb-1.5">Khổ giấy máy in</div>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-5 gap-1.5">
               {PAPER_OPTIONS.map((p) => (
                 <button
                   key={p.id}
@@ -202,7 +219,7 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
             <div className="text-center border-b border-dashed border-slate-300 pb-2">
               <div className="font-extrabold text-sm">{data.storeName || 'OrderQR'}</div>
               <div className="font-bold text-[11px] uppercase tracking-wide text-slate-600 mt-0.5">
-                {isKitchen ? 'PHIẾU BẾP' : 'HÓA ĐƠN THANH TOÁN'}
+                {isCupLabel ? 'TEM DÁN LY (MỖI LY 1 TEM)' : isKitchen ? 'PHIẾU BẾP' : 'HÓA ĐƠN THANH TOÁN'}
               </div>
               {isKitchen ? (
                 <div className="mt-1.5 inline-block border-2 border-slate-900 px-3 py-0.5 text-base font-black">
@@ -284,7 +301,7 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
             onClick={handlePrint}
             className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-amber-600 transition cursor-pointer"
           >
-            <Printer className="h-4 w-4" /> In {isKitchen ? 'phiếu bếp' : 'hóa đơn'} ({paperSize})
+            <Printer className="h-4 w-4" /> In {isCupLabel ? 'tem dán ly' : isKitchen ? 'phiếu bếp' : 'hóa đơn'} ({paperSize})
           </button>
         </div>
       </div>

@@ -1,8 +1,8 @@
 import type { OrderItem } from '../types';
 import { formatDateTime, formatVnd } from './format';
 
-export type PrintPaperSize = '80mm' | '58mm' | 'A5' | 'A4';
-export type PrintDocType = 'invoice' | 'kitchen';
+export type PrintPaperSize = '80mm' | '58mm' | '50x30' | 'A5' | 'A4';
+export type PrintDocType = 'invoice' | 'kitchen' | 'cup_label';
 
 export interface PrintReceiptPayload {
   docType: PrintDocType;
@@ -28,7 +28,7 @@ const PAPER_STORAGE_KEY = 'orderqr_print_paper_size';
 export function getSavedPaperSize(): PrintPaperSize {
   try {
     const v = localStorage.getItem(PAPER_STORAGE_KEY);
-    if (v === '80mm' || v === '58mm' || v === 'A5' || v === 'A4') return v;
+    if (v === '80mm' || v === '58mm' || v === '50x30' || v === 'A5' || v === 'A4') return v;
   } catch {
     // ignore
   }
@@ -53,6 +53,8 @@ function esc(s: unknown): string {
 
 function buildPageCss(size: PrintPaperSize): { pageRule: string; bodyWidth: string; fontSize: string; padding: string } {
   switch (size) {
+    case '50x30':
+      return { pageRule: 'size: 50mm 30mm; margin: 1.5mm;', bodyWidth: '47mm', fontSize: '9.5px', padding: '1px' };
     case '58mm':
       return { pageRule: 'size: 58mm auto; margin: 2mm;', bodyWidth: '54mm', fontSize: '11px', padding: '2px' };
     case '80mm':
@@ -67,7 +69,54 @@ function buildPageCss(size: PrintPaperSize): { pageRule: string; bodyWidth: stri
 export function buildReceiptHtml(data: PrintReceiptPayload): string {
   const cfg = buildPageCss(data.paperSize);
   const isKitchen = data.docType === 'kitchen';
+  const isCupLabel = data.docType === 'cup_label';
   const totalQty = data.items.reduce((s, it) => s + Number(it.quantity || 1), 0);
+
+  if (isCupLabel) {
+    const labels: string[] = [];
+    let cupIndex = 0;
+    const nowText = data.createdAt ? formatDateTime(data.createdAt) : formatDateTime(new Date().toISOString());
+    for (const it of data.items) {
+      const qty = Math.max(1, Number(it.quantity || 1));
+      const opts = (it.selectedOptions || []).filter(Boolean).join(', ');
+      for (let i = 0; i < qty; i += 1) {
+        cupIndex += 1;
+        labels.push(`
+          <div class="label-card">
+            <div class="label-top">
+              <b>${esc(data.tableName || 'MANG ĐI')}</b>
+              <span>${cupIndex}/${totalQty}</span>
+            </div>
+            <div class="label-name">${esc(it.name)}</div>
+            ${opts ? `<div class="label-opt">+ ${esc(opts)}</div>` : ''}
+            ${it.note ? `<div class="label-note">⚠ ${esc(it.note)}</div>` : ''}
+            ${data.note ? `<div class="label-opt">Đơn: ${esc(data.note)}</div>` : ''}
+            <div class="label-foot">${esc(data.storeName || 'OrderQR')} • ${esc(nowText)}</div>
+          </div>
+        `);
+      }
+    }
+    return `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>Tem dán ly ${esc(data.titleCode)}</title>
+  <style>
+    @page { ${cfg.pageRule} }
+    * { box-sizing: border-box; }
+    body { margin: 0 auto; padding: 0; width: ${cfg.bodyWidth}; font-family: "Be Vietnam Pro", Arial, sans-serif; font-size: ${cfg.fontSize}; color: #000; background: #fff; }
+    .label-card { padding: 2mm; page-break-after: always; break-after: page; display: flex; flex-direction: column; justify-content: space-between; min-height: 26mm; border-bottom: 1px dashed #999; }
+    .label-card:last-child { page-break-after: auto; break-after: auto; border-bottom: none; }
+    .label-top { display: flex; justify-content: space-between; font-size: 1.05em; border-bottom: 1px solid #000; padding-bottom: 1px; margin-bottom: 2px; }
+    .label-name { font-size: 1.3em; font-weight: 900; line-height: 1.15; margin: 1px 0; }
+    .label-opt { font-size: 0.9em; color: #222; }
+    .label-note { font-size: 0.95em; font-weight: 800; }
+    .label-foot { font-size: 0.78em; color: #444; margin-top: 2px; }
+  </style>
+</head>
+<body>${labels.join('')}</body>
+</html>`;
+  }
   const subtotal =
     data.subtotal !== undefined
       ? data.subtotal

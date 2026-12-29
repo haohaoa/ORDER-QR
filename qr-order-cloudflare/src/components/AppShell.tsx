@@ -19,6 +19,7 @@ import {
   MoreHorizontal,
   QrCode,
   RefreshCw,
+  Settings,
   Shield,
   Store,
   Sun,
@@ -53,6 +54,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'accounts', label: 'Tài khoản & Quyền', icon: Shield, requireAccountAdmin: true },
   { id: 'payroll', label: 'Chấm công & Lương', icon: Banknote, requireAdminOrManager: true },
   { id: 'notifications', label: 'Thông báo điện thoại', icon: Bell },
+  { id: 'settings', label: 'Cài đặt quán', icon: Settings, requireAdminOrManager: true },
   { id: 'stores', label: 'Quản lý Quán', icon: Store, requireSuperAdmin: true },
   { id: 'quota', label: 'Hạn mức', icon: Activity, requireGeneral: true },
   { id: 'backup', label: 'Sao lưu Excel', icon: DatabaseBackup, requireGeneral: true },
@@ -411,7 +413,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     // Với tài khoản quán (không phải Super Admin): chỉ hiện đúng 7 quyền mà Super Admin cấp (không cho sửa quy trình/hạn mức/tài liệu)
     if (!user.isSuperAdmin) {
       if (item.id === 'workflows' || item.id === 'documents' || item.id === 'quota' || item.id === 'stores') return false;
-      if (storeFeatures && item.id !== 'dashboard') {
+      if (storeFeatures && item.id !== 'dashboard' && item.id !== 'settings') {
         const allowed =
           item.id === 'payroll'
             ? storeFeatures.includes('payroll') || storeFeatures.includes('accounts')
@@ -433,6 +435,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     accounts: 'Tài khoản',
     payroll: 'Lương',
     notifications: 'Thông báo',
+    settings: 'Cài đặt',
     stores: 'Các quán',
     quota: 'Hạn mức',
     backup: 'Sao lưu',

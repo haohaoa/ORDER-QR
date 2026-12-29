@@ -256,6 +256,7 @@ export type AppTab =
   | 'notifications'
   | 'quota'
   | 'stores'
+  | 'settings'
   | 'backup';
 
 export const ROLE_PRESETS: Record<Exclude<RolePreset, 'custom'>, { label: string; desc: string; permissions: UserPermissions }> = {

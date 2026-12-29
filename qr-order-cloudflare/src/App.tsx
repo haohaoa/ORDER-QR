@@ -20,7 +20,10 @@ import { OrdersTab } from './components/tabs/OrdersTab';
 import { PayrollTab } from './components/tabs/PayrollTab';
 import { TablesTab } from './components/tabs/TablesTab';
 import { PushNotificationsTab } from './components/tabs/PushNotificationsTab';
+import { SettingsTab } from './components/tabs/SettingsTab';
 import { PushSetupGate } from './components/PushSetupGate';
+import { applyAppPrefs, getAppPrefs } from './utils/appPrefs';
+import { printReceipt } from './utils/printReceipt';
 import { QuotaTab } from './components/tabs/QuotaTab';
 import { StoresTab } from './components/tabs/StoresTab';
 import { WorkflowsTab } from './components/tabs/WorkflowsTab';
@@ -107,6 +110,7 @@ function getTabFromUrl(urlStr?: string): AppTab | null {
       'accounts',
       'payroll',
       'notifications',
+      'settings',
       'stores',
       'quota',
       'backup',
@@ -154,6 +158,11 @@ const MainApp: React.FC = () => {
   bellEnabledRef.current = bellEnabled;
   const canReceiveOrderAlertsRef = useRef(true);
 
+  // Tự áp dụng Font chữ & Kích thước chữ đã lưu khi mở app
+  useEffect(() => {
+    applyAppPrefs(getAppPrefs());
+  }, []);
+
   // Tự động mở khóa âm thanh trình duyệt ngay ở lần chạm/bấm đầu tiên
   useEffect(() => {
     const unlockOnce = () => {
@@ -186,6 +195,46 @@ const MainApp: React.FC = () => {
   const [pushSubscriptions, setPushSubscriptions] = useState<PushSubscriptionItem[]>(
     () => initialStaffCache?.pushSubscriptions || []
   );
+
+  // Tự động in phiếu bếp / tem dán ly khi có đơn mới chuyển xuống bước Bếp / Pha chế (nếu đã bật trong Cài đặt)
+  const seenKitchenIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (view !== 'staff' || !user) {
+      seenKitchenIdsRef.current = null;
+      return;
+    }
+    const kitchenOrders = orders.filter(
+      (o) => o.status === 'processing' && o.currentStepId === 'kitchen'
+    );
+    if (seenKitchenIdsRef.current === null) {
+      seenKitchenIdsRef.current = new Set(kitchenOrders.map((o) => o.id));
+      return;
+    }
+    const newOnes = kitchenOrders.filter((o) => !seenKitchenIdsRef.current!.has(o.id));
+    for (const o of kitchenOrders) seenKitchenIdsRef.current.add(o.id);
+    if (!newOnes.length) return;
+
+    const prefs = getAppPrefs();
+    if (!prefs.autoPrintKitchen) return;
+
+    const target = newOnes[0];
+    toast(`Đang tự động in ${prefs.kitchenPrintMode === 'cup_label' ? 'tem dán ly' : 'phiếu bếp'}: ${target.orderCode}`, 'info');
+    printReceipt({
+      docType: prefs.kitchenPrintMode,
+      paperSize: prefs.kitchenPaperSize,
+      storeName: superStoreName || settings?.storeName || 'OrderQR',
+      titleCode: target.orderCode,
+      tableName: target.tableName,
+      guestName: target.guestName,
+      createdAt: target.createdAt,
+      note: target.note,
+      items: target.items,
+      subtotal: target.subtotal,
+      discount: target.discount,
+      total: target.total,
+      printedBy: `${user.fullName} (Tự động)`,
+    });
+  }, [orders, view, user, superStoreName, settings?.storeName, toast]);
 
   // Tự động lưu bộ nhớ tạm toàn bộ dữ liệu làm việc để lần sau mở lại hiển thị tức thì (0ms)
   useEffect(() => {
@@ -820,8 +869,14 @@ const MainApp: React.FC = () => {
               onRefresh={() => loadTab('accounts')}
             />
           )}
-          {activeTab === 'payroll' && user.permissions.adminAccounts && (
+          {activeTab === 'payroll' && (user.permissions.adminAccounts || user.permissions.manageGeneral || user.isSuperAdmin) && (
             <PayrollTab user={user} />
+          )}
+          {activeTab === 'settings' && (user.permissions.adminAccounts || user.permissions.manageGeneral || user.isSuperAdmin) && (
+            <SettingsTab
+              storeName={superStoreName || settings?.storeName || 'OrderQR'}
+              userName={user.fullName}
+            />
           )}
           {activeTab === 'notifications' && (
             <PushNotificationsTab
