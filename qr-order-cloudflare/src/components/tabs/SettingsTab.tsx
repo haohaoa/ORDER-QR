@@ -118,6 +118,25 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
     );
   };
 
+  const handleUseRawBt = () => {
+    const label = 'RawBT (Android: Bluetooth / Wi-Fi / USB)';
+    const info: SavedPrinterInfo = {
+      name: label,
+      type: 'rawbt',
+      connectedAt: new Date().toISOString(),
+      isPrinterVerified: true,
+    };
+    setSavedPrinterInfo(info);
+    setPrinterInfo(info);
+    if (!prefs.autoPrintKitchen) {
+      update({ autoPrintKitchen: true });
+    }
+    toast(
+      'Đã bật chế độ in thẳng qua RawBT! Hãy đảm bảo đã cài app RawBT trên Android và chọn máy in BT / Wi-Fi (IP:9100) / USB bên trong RawBT.',
+      'success'
+    );
+  };
+
   const handleUseSystemPrinter = () => {
     // Không giả báo "Đã kết nối" vì trình duyệt web không thể tự dò/kiểm tra máy in Wi-Fi/USB/AirPrint.
     // Thay vào đó mở ngay màn hình Xem & In thử để người dùng kiểm tra hộp thoại In thật của thiết bị.
@@ -412,7 +431,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
 
                   <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                     <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-extrabold text-emerald-900">
-                      {printerInfo.type === 'bluetooth' ? 'Kết nối: Bluetooth' : 'Kết nối: Wi-Fi / USB / AirPrint'}
+                      {printerInfo.type === 'bluetooth'
+                        ? 'Kết nối: Bluetooth'
+                        : printerInfo.type === 'rawbt'
+                        ? 'Kết nối: RawBT (BT / Wi-Fi / USB)'
+                        : 'Kết nối: Wi-Fi / USB / AirPrint'}
                     </span>
                     {printerInfo.type === 'bluetooth' && (
                       <span
@@ -487,6 +510,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
             </button>
             <button
               type="button"
+              onClick={handleUseRawBt}
+              className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-50 px-3 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Dùng RawBT (Android: BT + Wi-Fi + USB)
+            </button>
+            <button
+              type="button"
               onClick={handleUseSystemPrinter}
               className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
@@ -494,6 +525,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
               Kiểm tra máy in Wi-Fi / USB / AirPrint
             </button>
           </div>
+          <p className="text-[10px] leading-relaxed text-slate-500">
+            <b>Mẹo kết nối Wi-Fi / LAN &amp; Bluetooth trên Android (kể cả app ghim màn hình chính):</b> cài app miễn phí{' '}
+            <a
+              href="https://play.google.com/store/apps/details?id=ru.a402d.rawbtprinter"
+              target="_blank"
+              rel="noreferrer"
+              className="font-bold text-sky-700 underline"
+            >
+              RawBT Print Service
+            </a>{' '}
+            trên CH Play → chọn máy in thật bên trong RawBT → quay lại bấm nút xanh lá <b>Dùng RawBT</b> ở trên.
+          </p>
         </div>
 
         {/* Warning note required by user */}

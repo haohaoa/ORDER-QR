@@ -23,7 +23,8 @@ import { PushNotificationsTab } from './components/tabs/PushNotificationsTab';
 import { SettingsTab } from './components/tabs/SettingsTab';
 import { PushSetupGate } from './components/PushSetupGate';
 import { applyAppPrefs, getAppPrefs } from './utils/appPrefs';
-import { printReceipt } from './utils/printReceipt';
+import { getActiveBluetoothDevice, getSavedPrinterInfo, printReceipt } from './utils/printReceipt';
+import { printViaRawBt, printViaWebBluetooth } from './utils/escpos';
 import { QuotaTab } from './components/tabs/QuotaTab';
 import { StoresTab } from './components/tabs/StoresTab';
 import { WorkflowsTab } from './components/tabs/WorkflowsTab';
@@ -218,8 +219,7 @@ const MainApp: React.FC = () => {
     if (!prefs.autoPrintKitchen) return;
 
     const target = newOnes[0];
-    toast(`Đang tự động in ${prefs.kitchenPrintMode === 'cup_label' ? 'tem dán ly' : 'phiếu bếp'}: ${target.orderCode}`, 'info');
-    printReceipt({
+    const autoPayload = {
       docType: prefs.kitchenPrintMode,
       paperSize: prefs.kitchenPaperSize,
       copies: prefs.kitchenCopies,
@@ -234,7 +234,23 @@ const MainApp: React.FC = () => {
       discount: target.discount,
       total: target.total,
       printedBy: `${user.fullName} (Tự động)`,
-    });
+    };
+    const pInfo = getSavedPrinterInfo();
+    toast(`Đang tự động in ${prefs.kitchenPrintMode === 'cup_label' ? 'tem dán ly' : 'phiếu bếp'}: ${target.orderCode}`, 'info');
+    if (pInfo?.type === 'rawbt') {
+      printViaRawBt(autoPayload);
+      return;
+    }
+    if (pInfo?.type === 'bluetooth') {
+      const btDev = getActiveBluetoothDevice();
+      if (btDev?.gatt) {
+        void printViaWebBluetooth(autoPayload, btDev).then((r) => {
+          if (!r.ok) printReceipt(autoPayload);
+        });
+        return;
+      }
+    }
+    printReceipt(autoPayload);
   }, [orders, view, user, superStoreName, settings?.storeName, toast]);
 
   // Tự động lưu bộ nhớ tạm toàn bộ dữ liệu làm việc để lần sau mở lại hiển thị tức thì (0ms)

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Bluetooth, CheckCircle2, Printer, Receipt, Unlink, UtensilsCrossed, Wifi, X } from 'lucide-react';
 import {
   clearSavedPrinter,
+  getActiveBluetoothDevice,
   getSavedPaperSize,
   getSavedPrinterInfo,
   printReceipt,
@@ -13,6 +14,7 @@ import {
   type PrintReceiptPayload,
   type SavedPrinterInfo,
 } from '../utils/printReceipt';
+import { printViaRawBt, printViaWebBluetooth } from '../utils/escpos';
 import { getAppPrefs, saveAppPrefs } from '../utils/appPrefs';
 import { formatDateTime, formatVnd } from '../utils/format';
 import { useDialog } from './AppDialogProvider';
@@ -134,9 +136,9 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
     toast('Đã ngắt kết nối máy in trên thiết bị này.', 'info');
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     setSavedPaperSize(paperSize);
-    const ok = printReceipt({
+    const payload: PrintReceiptPayload = {
       ...data,
       docType,
       paperSize,
@@ -144,7 +146,35 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
       subtotal,
       discount,
       total,
-    });
+    };
+
+    // 1. Android RawBT: gửi ESC/POS trực tiếp (Bluetooth + Wi-Fi/LAN IP:9100 + USB OTG) không cần hộp thoại!
+    if (printerInfo?.type === 'rawbt') {
+      const ok = printViaRawBt(payload);
+      toast(
+        ok
+          ? 'Đã gửi lệnh in thẳng sang RawBT!'
+          : 'Không mở được RawBT. Hãy kiểm tra đã cài ứng dụng RawBT trên Android chưa.',
+        ok ? 'success' : 'warning'
+      );
+      return;
+    }
+
+    // 2. Web Bluetooth đã ghép nối GATT trong phiên hiện tại: gửi byte ESC/POS trực tiếp tới máy in!
+    if (printerInfo?.type === 'bluetooth') {
+      const btDev = getActiveBluetoothDevice();
+      if (btDev?.gatt) {
+        const res = await printViaWebBluetooth(payload, btDev);
+        if (res.ok) {
+          toast(`Đã in trực tiếp tới máy in Bluetooth: ${printerInfo.name}!`, 'success');
+          return;
+        }
+        toast(`Gửi Bluetooth lỗi (${res.error || 'mất kết nối'}) — đang mở hộp thoại In dự phòng.`, 'warning');
+      }
+    }
+
+    // 3. Mặc định: hộp thoại In hệ thống (AirPrint / PC USB / Wi-Fi / Lưu PDF)
+    const ok = printReceipt(payload);
     if (ok) {
       if (printerName) {
         toast(`Đang mở hộp thoại In cho: ${printerName}`, 'info');
@@ -429,7 +459,7 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={handlePrint}
+            onClick={() => void handlePrint()}
             className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-amber-600 transition cursor-pointer"
           >
             <Printer className="h-4 w-4" /> In {isCupLabel ? 'tem dán ly' : isKitchen ? 'phiếu bếp' : 'hóa đơn'} ({paperSize})

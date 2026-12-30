@@ -271,7 +271,7 @@ const PRINT_SHEET_ID = 'orderqr-print-sheet';
 const PRINTER_NAME_KEY = 'orderqr_last_printer_name';
 const PRINTER_INFO_KEY = 'orderqr_last_printer_info_v1';
 
-export type PrinterConnectionType = 'bluetooth' | 'system';
+export type PrinterConnectionType = 'bluetooth' | 'rawbt' | 'system';
 
 export interface SavedPrinterInfo {
   name: string;
@@ -280,6 +280,36 @@ export interface SavedPrinterInfo {
   deviceId?: string;
   isPrinterVerified?: boolean;
   gattConnected?: boolean;
+}
+
+let activeBtDevice: {
+  id?: string;
+  name?: string;
+  gatt?: {
+    connected?: boolean;
+    connect: () => Promise<{
+      connected?: boolean;
+      getPrimaryServices?: () => Promise<
+        Array<{
+          getCharacteristics?: () => Promise<
+            Array<{
+              properties?: { write?: boolean; writeWithoutResponse?: boolean };
+              writeValueWithoutResponse?: (v: BufferSource) => Promise<void>;
+              writeValue?: (v: BufferSource) => Promise<void>;
+            }>
+          >;
+        }>
+      >;
+    }>;
+  };
+} | null = null;
+
+export function getActiveBluetoothDevice() {
+  return activeBtDevice;
+}
+
+export function clearActiveBluetoothDevice() {
+  activeBtDevice = null;
 }
 
 const THERMAL_PRINTER_SERVICES = [
@@ -384,6 +414,10 @@ export async function scanBluetoothPrinter(showAllDevices = false): Promise<Blue
       }
     }
 
+    if (likelyPrinter) {
+      activeBtDevice = dev as typeof activeBtDevice;
+    }
+
     return {
       ok: true,
       info: {
@@ -423,9 +457,15 @@ export function getSavedPrinterInfo(): SavedPrinterInfo | null {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SavedPrinterInfo>;
       if (parsed && typeof parsed.name === 'string' && parsed.name.trim()) {
+        const t: PrinterConnectionType =
+          parsed.type === 'bluetooth'
+            ? 'bluetooth'
+            : parsed.type === 'rawbt'
+            ? 'rawbt'
+            : 'system';
         return {
           name: parsed.name.trim(),
-          type: parsed.type === 'bluetooth' ? 'bluetooth' : 'system',
+          type: t,
           connectedAt: parsed.connectedAt || '',
           deviceId: parsed.deviceId || undefined,
           isPrinterVerified: parsed.isPrinterVerified,
@@ -471,6 +511,7 @@ export function setSavedPrinterInfo(info: SavedPrinterInfo): void {
 }
 
 export function clearSavedPrinter(): void {
+  activeBtDevice = null;
   try {
     localStorage.removeItem(PRINTER_NAME_KEY);
     localStorage.removeItem(PRINTER_INFO_KEY);
