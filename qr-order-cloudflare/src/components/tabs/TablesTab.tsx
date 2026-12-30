@@ -98,8 +98,8 @@ export const TablesTab: React.FC<TablesTabProps> = ({
   >({});
   const [openPartialKey, setOpenPartialKey] = useState<string | null>(null);
   const [returnNote, setReturnNote] = useState<string>('');
-  // Đếm ngược 60s trên màn hình hóa đơn + QR thanh toán & khóa thoát nhầm
-  const [payCountdown, setPayCountdown] = useState(60);
+  // Đếm ngược 2 phút (120s) trên màn hình hóa đơn + QR thanh toán & khóa thoát nhầm
+  const [payCountdown, setPayCountdown] = useState(120);
   const [exitPayPrompt, setExitPayPrompt] = useState(false);
   const autoSettlingRef = React.useRef(false);
   const settleFnRef = React.useRef<() => void>(() => {});
@@ -744,18 +744,18 @@ export const TablesTab: React.FC<TablesTabProps> = ({
     if (!selectedTable || selectedActiveOrders.length === 0) return;
     void handleSettleTable(selectedTable, selectedActiveOrders, bankConfigured ? 'transfer' : 'cash', {
       skipConfirm: true,
-      autoReason: 'Đã hết 60s — tự động xác nhận đã thu tiền & trả bàn',
+      autoReason: 'Đã hết 2 phút — tự động xác nhận đã thu tiền & trả bàn',
     });
   };
 
-  // Tự động đếm ngược 60s khi đang ở màn hình Hóa đơn & QR thanh toán
+  // Tự động đếm ngược 2 phút (120s) khi đang ở màn hình Hóa đơn & QR thanh toán
   React.useEffect(() => {
     if (!selectedTable || modalView !== 'vietqr' || selectedActiveOrders.length === 0) {
       autoSettlingRef.current = false;
       setExitPayPrompt(false);
       return;
     }
-    setPayCountdown(60);
+    setPayCountdown(120);
     autoSettlingRef.current = false;
     const interval = window.setInterval(() => {
       setPayCountdown((prev) => {
@@ -1467,45 +1467,110 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                   </div>
                 </div>
               ) : (
-                /* VIEW 3: HÓA ĐƠN + MÃ QR (nếu đã cấu hình) + ĐẾM NGƯỢC 60s TỰ ĐỘNG TRẢ BÀN */
-                <div className="space-y-3 text-center">
-                  {/* Thanh đếm ngược 60s */}
+                /* VIEW 3: TOÀN BỘ HÓA ĐƠN + MÃ QR (nếu đã cấu hình) + ĐẾM NGƯỢC 2 PHÚT (120s) */
+                <div className="space-y-3">
+                  {/* Thanh đếm ngược 2 phút */}
                   <div className="rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 space-y-1.5">
                     <div className="flex items-center justify-between text-xs font-extrabold text-amber-950">
                       <span>Tự động xác nhận đã thu &amp; trả bàn sau</span>
-                      <span className={`tabular-nums text-sm ${payCountdown <= 10 ? 'text-rose-600' : 'text-amber-700'}`}>
-                        {payCountdown}s
+                      <span className={`tabular-nums text-sm ${payCountdown <= 15 ? 'text-rose-600' : 'text-amber-700'}`}>
+                        {Math.floor(payCountdown / 60)}:{String(payCountdown % 60).padStart(2, '0')}
                       </span>
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded-full bg-amber-200/70">
                       <div
                         className={`h-full rounded-full transition-[width] duration-1000 ease-linear ${
-                          payCountdown <= 10 ? 'bg-rose-500' : 'bg-amber-500'
+                          payCountdown <= 15 ? 'bg-rose-500' : 'bg-amber-500'
                         }`}
-                        style={{ width: `${Math.max(0, Math.min(100, (payCountdown / 60) * 100))}%` }}
+                        style={{ width: `${Math.max(0, Math.min(100, (payCountdown / 120) * 100))}%` }}
                       />
                     </div>
                   </div>
 
-                  {/* Tóm tắt hóa đơn cuối cùng */}
-                  <div className="rounded-2xl bg-slate-900 px-4 py-3.5 text-white flex items-center justify-between">
-                    <div className="text-left">
-                      <div className="text-[11px] text-slate-300">{formatTableTitle(selectedTable.name)}</div>
-                      <div className="text-xs font-bold text-slate-200">Tổng tiền thanh toán</div>
-                    </div>
-                    <span className="text-2xl font-black text-amber-400 tabular-nums">{formatVnd(finalPayable)}</span>
-                  </div>
+                  {/* Toàn bộ hóa đơn chi tiết để đưa khách xem trực tiếp */}
+                  {(() => {
+                    const mergedItems = selectedActiveOrders.flatMap((o) => o.items || []);
+                    const orderCodes = selectedActiveOrders.map((o) => o.orderCode).join(', ');
+                    const createdAt = selectedActiveOrders[0]?.createdAt || new Date().toISOString();
+                    const sub = mergedItems.reduce(
+                      (s, it) => s + Number(it.unitPrice || 0) * Number(it.quantity || 1),
+                      0
+                    );
+                    const totalQty = mergedItems.reduce((s, it) => s + Number(it.quantity || 1), 0);
+                    return (
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-4 text-xs text-slate-900 space-y-2.5 shadow-2xs">
+                        <div className="text-center border-b border-dashed border-slate-200 pb-2">
+                          <div className="text-sm font-black text-slate-900">{settings?.storeName || 'OrderQR'}</div>
+                          <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                            Hóa đơn thanh toán • {formatTableTitle(selectedTable.name)}
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
+                            {orderCodes} • {formatDateTime(createdAt)}
+                          </div>
+                        </div>
 
-                  {returnDeduction.sum > 0 && (
-                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-left text-xs text-rose-800">
-                      Đã trừ trả món: <b>-{formatVnd(returnDeduction.sum)}</b>
-                      {returnNote.trim() ? ` (${returnNote.trim()})` : ''}
-                    </div>
-                  )}
+                        <div className="space-y-1.5">
+                          {mergedItems.map((it, idx) => (
+                            <div
+                              key={idx}
+                              className="border-b border-dotted border-slate-100 pb-1.5 last:border-b-0 last:pb-0"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="font-semibold text-slate-900">
+                                  {it.quantity}x {it.name}
+                                </span>
+                                <span className="font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                                  {formatVnd(Number(it.unitPrice || 0) * Number(it.quantity || 1))}
+                                </span>
+                              </div>
+                              {it.selectedOptions && it.selectedOptions.length > 0 && (
+                                <div className="text-[10px] text-slate-500 pl-3">
+                                  + {it.selectedOptions.join(', ')}
+                                </div>
+                              )}
+                              {it.note && (
+                                <div className="text-[10px] font-semibold text-amber-800 pl-3">
+                                  Ghi chú: {it.note}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="border-t border-dashed border-slate-200 pt-2 space-y-1">
+                          <div className="flex justify-between text-[11px] text-slate-600">
+                            <span>Tổng số lượng</span>
+                            <b className="tabular-nums">{totalQty} món</b>
+                          </div>
+                          <div className="flex justify-between text-[11px] text-slate-600">
+                            <span>Tạm tính</span>
+                            <span className="tabular-nums">{formatVnd(sub)}</span>
+                          </div>
+                          {returnDeduction.lines.map((l, i) => (
+                            <div key={i} className="flex justify-between text-[11px] text-rose-700 font-semibold">
+                              <span>{l.label}</span>
+                              <span className="tabular-nums">-{formatVnd(l.amount)}</span>
+                            </div>
+                          ))}
+                          {returnDeduction.sum > 0 && returnNote.trim() && (
+                            <div className="text-[10px] text-rose-600 italic">
+                              Lý do trả: {returnNote.trim()}
+                            </div>
+                          )}
+                          <div className="flex items-baseline justify-between pt-2 border-t-2 border-slate-900">
+                            <span className="text-xs font-black text-slate-900">TỔNG CỘNG</span>
+                            <span className="text-xl font-black text-amber-700 tabular-nums">
+                              {formatVnd(finalPayable)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* CHỈ hiển thị mã QR nếu quán đã cấu hình tài khoản ngân hàng */}
                   {bankConfigured && vietQrUrl && (
-                    <>
+                    <div className="text-center space-y-2.5 pt-1">
                       <div className="inline-block rounded-2xl border-2 border-sky-200 bg-white p-2 shadow-sm">
                         <img src={vietQrUrl} alt="Mã VietQR chuyển khoản" className="mx-auto w-56 max-w-full rounded-xl" />
                       </div>
@@ -1527,7 +1592,7 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                           <b className="font-mono text-sky-700">{transferMemo}</b>
                         </div>
                       </div>
-                    </>
+                    </div>
                   )}
                 </div>
               )}
@@ -1634,7 +1699,7 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                       }
                       className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-3.5 text-sm font-extrabold text-white hover:bg-emerald-700 cursor-pointer transition shadow-xs"
                     >
-                      <CheckCircle2 className="h-4 w-4" /> Đã thanh toán &amp; Trả bàn ({payCountdown}s)
+                      <CheckCircle2 className="h-4 w-4" /> Đã thanh toán ({Math.floor(payCountdown / 60)}:{String(payCountdown % 60).padStart(2, '0')})
                     </button>
                   </div>
                 )}
