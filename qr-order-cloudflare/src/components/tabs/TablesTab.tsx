@@ -98,8 +98,11 @@ export const TablesTab: React.FC<TablesTabProps> = ({
   >({});
   const [openPartialKey, setOpenPartialKey] = useState<string | null>(null);
   const [returnNote, setReturnNote] = useState<string>('');
-  // Checkbox bắt buộc xác nhận đã nhận tiền chuyển khoản trước khi đóng bàn
-  const [confirmedTransferReceived, setConfirmedTransferReceived] = useState(false);
+  // Đếm ngược 60s trên màn hình hóa đơn + QR thanh toán & khóa thoát nhầm
+  const [payCountdown, setPayCountdown] = useState(60);
+  const [exitPayPrompt, setExitPayPrompt] = useState(false);
+  const autoSettlingRef = React.useRef(false);
+  const settleFnRef = React.useRef<() => void>(() => {});
 
   // Modal chỉnh sửa Option (Size / Topping) & Ghi chú cho món CHƯA DUYỆT
   const [optionEdit, setOptionEdit] = useState<{
@@ -275,7 +278,7 @@ export const TablesTab: React.FC<TablesTabProps> = ({
     setPartialReturnMap({});
     setOpenPartialKey(null);
     setReturnNote('');
-    setConfirmedTransferReceived(false);
+    setExitPayPrompt(false);
   };
 
   const openQr = async (table: TableItem, e: React.MouseEvent) => {
@@ -649,7 +652,12 @@ export const TablesTab: React.FC<TablesTabProps> = ({
     });
   };
 
-  const handleSettleTable = async (table: TableItem, activeOrders: Order[], method: 'cash' | 'transfer') => {
+  const handleSettleTable = async (
+    table: TableItem,
+    activeOrders: Order[],
+    method: 'cash' | 'transfer',
+    opts?: { skipConfirm?: boolean; autoReason?: string }
+  ) => {
     const pendingOrders = getPendingOrdersForTable(activeOrders);
     if (pendingOrders.length > 0) {
       toast(
@@ -659,16 +667,17 @@ export const TablesTab: React.FC<TablesTabProps> = ({
       setModalView('detail');
       return;
     }
-    const methodLabel = method === 'cash' ? 'Tiền mặt' : 'Chuyển khoản ngân hàng';
-    const ok = await confirm(
-      `Xác nhận đã thu tiền & đóng ${formatTableTitle(table.name)}?`,
-      `Tổng tiền cuối cùng: ${formatVnd(finalPayable)}${returnDeduction.sum > 0
-        ? `\n(Đã trừ trả món theo giá menu: -${formatVnd(returnDeduction.sum)})`
-        : ''
-      }\nPhương thức: ${methodLabel}\n\nKhi xác nhận:\n• Bàn chuyển về TRỐNG\n• Toàn bộ lịch sử đơn cũ chuyển khỏi bàn (chỉ Admin lưu trữ).`,
-      { confirmText: 'Xác nhận & Đóng bàn', cancelText: 'Kiểm tra lại' }
-    );
-    if (!ok) return;
+    if (!opts?.skipConfirm) {
+      const ok = await confirm(
+        `Xác nhận đã thu tiền & đóng ${formatTableTitle(table.name)}?`,
+        `Tổng tiền cuối cùng: ${formatVnd(finalPayable)}${returnDeduction.sum > 0
+          ? `\n(Đã trừ trả món theo giá menu: -${formatVnd(returnDeduction.sum)})`
+          : ''
+        }\n\nKhi xác nhận:\n• Bàn chuyển về TRỐNG\n• Toàn bộ lịch sử đơn cũ lưu lại trong hệ thống.`,
+        { confirmText: 'Đã thanh toán & Trả bàn', cancelText: 'Quay lại' }
+      );
+      if (!ok) return;
+    }
 
     // Nếu có trả lại món -> tự trừ đúng giá menu trên đơn để lưu chính xác doanh thu thực thu
     if (returnDeduction.sum > 0 && activeOrders.length > 0) {
@@ -690,6 +699,7 @@ export const TablesTab: React.FC<TablesTabProps> = ({
     const res = await apiRequest('settleTable', { tableId: table.id, paymentMethod: method });
     if (!res.ok) {
       toast(res.error || 'Không thể thanh toán đóng bàn', 'error');
+      autoSettlingRef.current = false;
       return;
     }
     // Cập nhật tức thì: bàn chuyển TRỐNG ngay & toàn bộ đơn đang mở chuyển sang hoàn tất
@@ -704,13 +714,19 @@ export const TablesTab: React.FC<TablesTabProps> = ({
         )
       );
     }
-    toast(`Đã thanh toán & đóng ${formatTableTitle(table.name)} (${formatVnd(finalPayable)})!`, 'success');
+    setExitPayPrompt(false);
+    autoSettlingRef.current = false;
+    toast(
+      opts?.autoReason
+        ? `${opts.autoReason} (${formatTableTitle(table.name)} • ${formatVnd(finalPayable)})`
+        : `Đã thanh toán & trả ${formatTableTitle(table.name)} (${formatVnd(finalPayable)})!`,
+      opts?.autoReason ? 'info' : 'success'
+    );
     setSelectedTable(null);
     void onRefresh();
   };
 
   const bankConfigured = Boolean(settings?.bankCode && settings?.bankAccountNo);
-  const bankLabel = VN_BANKS.find((b) => b.code === settings?.bankCode)?.name || settings?.bankCode || '';
   const transferMemo = selectedTable
     ? `${selectedTable.code} ${selectedActiveOrders[0]?.orderCode || 'THANHTOAN'}`
     : 'THANHTOAN';
@@ -721,6 +737,41 @@ export const TablesTab: React.FC<TablesTabProps> = ({
     amount: finalPayable,
     memo: transferMemo,
   });
+
+  const bankLabel = VN_BANKS.find((b) => b.code === settings?.bankCode)?.name || settings?.bankCode || '';
+
+  settleFnRef.current = () => {
+    if (!selectedTable || selectedActiveOrders.length === 0) return;
+    void handleSettleTable(selectedTable, selectedActiveOrders, bankConfigured ? 'transfer' : 'cash', {
+      skipConfirm: true,
+      autoReason: 'Đã hết 60s — tự động xác nhận đã thu tiền & trả bàn',
+    });
+  };
+
+  // Tự động đếm ngược 60s khi đang ở màn hình Hóa đơn & QR thanh toán
+  React.useEffect(() => {
+    if (!selectedTable || modalView !== 'vietqr' || selectedActiveOrders.length === 0) {
+      autoSettlingRef.current = false;
+      setExitPayPrompt(false);
+      return;
+    }
+    setPayCountdown(60);
+    autoSettlingRef.current = false;
+    const interval = window.setInterval(() => {
+      setPayCountdown((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          if (!autoSettlingRef.current) {
+            autoSettlingRef.current = true;
+            settleFnRef.current();
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [selectedTable?.id, modalView, selectedActiveOrders.length]);
 
   return (
     <div className="space-y-4">
@@ -903,9 +954,13 @@ export const TablesTab: React.FC<TablesTabProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 {modalView !== 'detail' && (
                   <button
-                    onClick={() =>
-                      setModalView(modalView === 'vietqr' ? 'method' : modalView === 'method' ? 'invoice' : 'detail')
-                    }
+                    onClick={() => {
+                      if (modalView === 'vietqr') {
+                        setExitPayPrompt(true);
+                        return;
+                      }
+                      setModalView('detail');
+                    }}
                     className="rounded-lg p-1.5 bg-slate-100 hover:bg-slate-200 cursor-pointer shrink-0"
                   >
                     <ArrowLeft className="h-4 w-4" />
@@ -917,9 +972,7 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                       ? 'CHI TIẾT BÀN'
                       : modalView === 'invoice'
                         ? 'HÓA ĐƠN ĐIỆN TỬ & TRẢ MÓN'
-                        : modalView === 'method'
-                          ? 'CHỌN PHƯƠNG THỨC'
-                          : 'QUÉT MÃ VIETQR'}
+                        : 'HÓA ĐƠN & THANH TOÁN'}
                   </div>
                   <h3 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
                     {formatTableTitle(selectedTable.name)} • {selectedTable.area}
@@ -955,7 +1008,13 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                   );
                 })()}
                 <button
-                  onClick={() => setSelectedTable(null)}
+                  onClick={() => {
+                    if (modalView === 'vietqr') {
+                      setExitPayPrompt(true);
+                      return;
+                    }
+                    setSelectedTable(null);
+                  }}
                   className="rounded-lg p-1.5 hover:bg-slate-100 cursor-pointer"
                 >
                   <X className="h-5 w-5" />
@@ -1407,58 +1466,48 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                     </div>
                   </div>
                 </div>
-              ) : modalView === 'method' ? (
-                /* VIEW 3: CHỌN PHƯƠNG THỨC THANH TOÁN */
-                <div className="space-y-3">
-                  <div className="rounded-2xl bg-slate-900 p-4 text-white flex items-center justify-between">
-                    <span className="text-xs text-slate-300">Số tiền cần thanh toán</span>
-                    <span className="text-2xl font-extrabold text-amber-400">{formatVnd(finalPayable)}</span>
+              ) : (
+                /* VIEW 3: HÓA ĐƠN + MÃ QR (nếu đã cấu hình) + ĐẾM NGƯỢC 60s TỰ ĐỘNG TRẢ BÀN */
+                <div className="space-y-3 text-center">
+                  {/* Thanh đếm ngược 60s */}
+                  <div className="rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-extrabold text-amber-950">
+                      <span>Tự động xác nhận đã thu &amp; trả bàn sau</span>
+                      <span className={`tabular-nums text-sm ${payCountdown <= 10 ? 'text-rose-600' : 'text-amber-700'}`}>
+                        {payCountdown}s
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-amber-200/70">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-1000 ease-linear ${
+                          payCountdown <= 10 ? 'bg-rose-500' : 'bg-amber-500'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, (payCountdown / 60) * 100))}%` }}
+                      />
+                    </div>
                   </div>
 
-                  <button
-                    onClick={() => handleSettleTable(selectedTable, selectedActiveOrders, 'cash')}
-                    className="flex w-full items-center justify-between rounded-2xl border-2 border-emerald-200 bg-emerald-50 p-4 text-left hover:border-emerald-500 transition cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-600 text-white">
-                        <Banknote className="h-6 w-6" />
-                      </div>
-                      <div>
-                        <div className="text-sm font-extrabold text-emerald-950">Tiền mặt</div>
-                        <div className="text-xs text-emerald-700">Thu trực tiếp &amp; đóng bàn ngay</div>
-                      </div>
+                  {/* Tóm tắt hóa đơn cuối cùng */}
+                  <div className="rounded-2xl bg-slate-900 px-4 py-3.5 text-white flex items-center justify-between">
+                    <div className="text-left">
+                      <div className="text-[11px] text-slate-300">{formatTableTitle(selectedTable.name)}</div>
+                      <div className="text-xs font-bold text-slate-200">Tổng tiền thanh toán</div>
                     </div>
-                    <ArrowRight className="h-4 w-4 text-emerald-700" />
-                  </button>
+                    <span className="text-2xl font-black text-amber-400 tabular-nums">{formatVnd(finalPayable)}</span>
+                  </div>
 
-                  <button
-                    onClick={() => {
-                      setConfirmedTransferReceived(false);
-                      setModalView('vietqr');
-                    }}
-                    className="flex w-full items-center justify-between rounded-2xl border-2 border-sky-200 bg-sky-50 p-4 text-left hover:border-sky-500 transition cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-600 text-white">
-                        <CreditCard className="h-6 w-6" />
-                      </div>
-                      <div>
-                        <div className="text-sm font-extrabold text-sky-950">Chuyển khoản ngân hàng</div>
-                        <div className="text-xs text-sky-700">
-                          {bankConfigured ? `Hiện mã VietQR (${bankLabel})` : 'Chưa cấu hình TK ngân hàng'}
-                        </div>
-                      </div>
+                  {returnDeduction.sum > 0 && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-left text-xs text-rose-800">
+                      Đã trừ trả món: <b>-{formatVnd(returnDeduction.sum)}</b>
+                      {returnNote.trim() ? ` (${returnNote.trim()})` : ''}
                     </div>
-                    <ArrowRight className="h-4 w-4 text-sky-700" />
-                  </button>
-                </div>
-              ) : (
-                /* VIEW 4: MÃ QR CHUYỂN KHOẢN VIETQR */
-                <div className="space-y-3 text-center">
-                  {bankConfigured && vietQrUrl ? (
+                  )}
+
+                  {/* CHỈ hiển thị mã QR nếu quán đã cấu hình tài khoản ngân hàng */}
+                  {bankConfigured && vietQrUrl && (
                     <>
                       <div className="inline-block rounded-2xl border-2 border-sky-200 bg-white p-2 shadow-sm">
-                        <img src={vietQrUrl} alt="Mã VietQR chuyển khoản" className="mx-auto w-60 max-w-full rounded-xl" />
+                        <img src={vietQrUrl} alt="Mã VietQR chuyển khoản" className="mx-auto w-56 max-w-full rounded-xl" />
                       </div>
                       <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1 text-left">
                         <div className="flex justify-between">
@@ -1477,31 +1526,8 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                           <span className="text-slate-500">Nội dung CK</span>
                           <b className="font-mono text-sky-700">{transferMemo}</b>
                         </div>
-                        <div className="flex justify-between pt-1.5 border-t border-slate-200 text-sm">
-                          <span className="font-semibold text-slate-700">Số tiền</span>
-                          <b className="text-amber-700">{formatVnd(finalPayable)}</b>
-                        </div>
                       </div>
-
-                      <label className="flex items-start gap-2.5 rounded-xl border-2 border-sky-300 bg-sky-50 p-3 text-left text-xs text-sky-950 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={confirmedTransferReceived}
-                          onChange={(e) => setConfirmedTransferReceived(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 accent-sky-600 shrink-0"
-                        />
-                        <span>
-                          <b>Tôi đã kiểm tra &amp; xác nhận tiền đã vào tài khoản</b> ({formatVnd(finalPayable)}). Bắt buộc tick trước khi đóng bàn.
-                        </span>
-                      </label>
                     </>
-                  ) : (
-                    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-900">
-                      <b>Chưa thiết lập Tài khoản Ngân hàng!</b>
-                      <p className="mt-1">
-                        Vào mục <b>Sao lưu Excel → Cài đặt cửa hàng</b> để nhập Ngân hàng, Số TK và Chủ TK trước khi tạo mã VietQR.
-                      </p>
-                    </div>
                   )}
                 </div>
               )}
@@ -1548,7 +1574,7 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                           setModalView('detail');
                           return;
                         }
-                        setModalView('method');
+                        setModalView('vietqr');
                       }}
                       className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-3 text-xs font-bold cursor-pointer transition ${
                         getPendingOrdersForTable(selectedActiveOrders).length > 0
@@ -1569,17 +1595,92 @@ export const TablesTab: React.FC<TablesTabProps> = ({
                   </div>
                 )}
                 {modalView === 'vietqr' && (
-                  <button
-                    disabled={!confirmedTransferReceived}
-                    onClick={() => handleSettleTable(selectedTable, selectedActiveOrders, 'transfer')}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 py-3.5 text-sm font-bold text-white hover:bg-sky-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed cursor-pointer transition"
-                  >
-                    <CheckCircle2 className="h-4 w-4" /> Xác nhận đã nhận tiền &amp; Đóng bàn
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!selectedTable) return;
+                        const mergedItems = selectedActiveOrders.flatMap((o) => o.items || []);
+                        const sub = mergedItems.reduce((s, it) => s + Number(it.unitPrice || 0) * Number(it.quantity || 1), 0);
+                        setPrintState({
+                          docType: 'invoice',
+                          data: {
+                            storeName: settings?.storeName || 'OrderQR',
+                            titleCode: selectedActiveOrders.map((o) => o.orderCode).join(', '),
+                            tableName: selectedTable.name,
+                            createdAt: selectedActiveOrders[0]?.createdAt,
+                            items: mergedItems,
+                            subtotal: sub,
+                            discount: Math.max(0, sub - finalPayable),
+                            total: finalPayable,
+                            vietQrUrl: bankConfigured ? vietQrUrl : undefined,
+                            printedBy: user.fullName,
+                          },
+                        });
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Receipt className="h-4 w-4" /> Hóa đơn
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSettleTable(
+                          selectedTable,
+                          selectedActiveOrders,
+                          bankConfigured ? 'transfer' : 'cash',
+                          { skipConfirm: true }
+                        )
+                      }
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-3.5 text-sm font-extrabold text-white hover:bg-emerald-700 cursor-pointer transition shadow-xs"
+                    >
+                      <CheckCircle2 className="h-4 w-4" /> Đã thanh toán &amp; Trả bàn ({payCountdown}s)
+                    </button>
+                  </div>
                 )}
               </div>
             )}
           </div>
+
+          {/* Hộp thoại khóa thoát khi đang ở màn hình Hóa đơn & QR thanh toán */}
+          {exitPayPrompt && selectedTable && (
+            <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+              <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl border border-slate-200 space-y-4 text-center">
+                <div className="space-y-1">
+                  <h4 className="text-base font-black text-slate-900">Bàn này đã thanh toán chưa?</h4>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Chọn <b>Đã thanh toán</b> để đóng bàn &amp; lưu lịch sử, hoặc <b>Quay lại</b> để chỉnh sửa món.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExitPayPrompt(false);
+                      setModalView('invoice');
+                    }}
+                    className="h-11 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Quay lại
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleSettleTable(
+                        selectedTable,
+                        selectedActiveOrders,
+                        bankConfigured ? 'transfer' : 'cash',
+                        { skipConfirm: true }
+                      )
+                    }
+                    className="h-11 rounded-xl bg-emerald-600 text-xs font-extrabold text-white hover:bg-emerald-700 cursor-pointer shadow-xs"
+                  >
+                    Đã thanh toán
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
