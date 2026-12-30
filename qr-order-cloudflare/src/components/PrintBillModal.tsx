@@ -1,5 +1,19 @@
-import React, { useState } from 'react';
-import { Bluetooth, CheckCircle2, Printer, Receipt, Unlink, UtensilsCrossed, Wifi, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { toPng } from 'html-to-image';
+import {
+  Bluetooth,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  Printer,
+  Receipt,
+  Share2,
+  Unlink,
+  UtensilsCrossed,
+  Wifi,
+  X,
+} from 'lucide-react';
 import {
   clearSavedPrinter,
   getActiveBluetoothDevice,
@@ -49,6 +63,9 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
   const [paperSize, setPaperSize] = useState<PrintPaperSize>(getSavedPaperSize);
   const [printerInfo, setPrinterInfo] = useState<SavedPrinterInfo | null>(getSavedPrinterInfo);
   const [scanningBt, setScanningBt] = useState(false);
+  const [exportingImg, setExportingImg] = useState(false);
+  const [copiedText, setCopiedText] = useState(false);
+  const receiptCardRef = useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
     if (open) {
@@ -186,6 +203,123 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
     }
   };
 
+  const buildPlainTextReceipt = (): string => {
+    const lines: string[] = [
+      `${data.storeName || 'OrderQR'}`,
+      isCupLabel ? 'TEM DAN LY' : isKitchen ? 'PHIẾU BẾP' : 'HÓA ĐƠN ĐIỆN TỬ',
+      `Mã đơn: ${data.titleCode}`,
+      `Bàn: ${data.tableName || 'Mang đi'}`,
+      `Thời gian: ${formatDateTime(data.createdAt || new Date().toISOString())}`,
+    ];
+    if (data.guestName) lines.push(`Khách: ${data.guestName}`);
+    lines.push('------------------------');
+    for (const it of data.items) {
+      const qty = Number(it.quantity || 1);
+      const lineTotal = Number(it.unitPrice || 0) * qty;
+      lines.push(
+        isKitchen ? `${qty}x ${it.name}` : `${qty}x ${it.name} — ${formatVnd(lineTotal)}`
+      );
+      if (it.selectedOptions?.length) lines.push(`  + ${it.selectedOptions.join(', ')}`);
+      if (it.note) lines.push(`  ! ${it.note}`);
+    }
+    if (data.note) lines.push(`Ghi chú: ${data.note}`);
+    lines.push('------------------------');
+    lines.push(`Tổng số lượng: ${totalQty} món`);
+    if (!isKitchen) {
+      if (discount > 0) lines.push(`Giảm giá: -${formatVnd(discount)}`);
+      lines.push(`TỔNG CỘNG: ${formatVnd(total)}`);
+      lines.push('Cảm ơn quý khách & hẹn gặp lại!');
+    }
+    return lines.join('\n');
+  };
+
+  const renderReceiptPng = async (): Promise<string | null> => {
+    if (!receiptCardRef.current) return null;
+    try {
+      return await toPng(receiptCardRef.current, {
+        cacheBust: true,
+        pixelRatio: 2.5,
+        backgroundColor: '#ffffff',
+      });
+    } catch {
+      return null;
+    }
+  };
+
+  const handleSaveReceiptImage = async () => {
+    setExportingImg(true);
+    const dataUrl = await renderReceiptPng();
+    setExportingImg(false);
+    if (!dataUrl) {
+      toast('Không tạo được ảnh hóa đơn. Bạn có thể bấm "Sao chép" nội dung hoặc "In giấy → Lưu PDF".', 'warning');
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `hoa-don-${data.titleCode || 'orderqr'}.png`;
+    a.click();
+    toast('Đã lưu ảnh hóa đơn PNG về máy!', 'success');
+  };
+
+  const handleShareReceipt = async () => {
+    setExportingImg(true);
+    const text = buildPlainTextReceipt();
+    const dataUrl = await renderReceiptPng();
+    setExportingImg(false);
+
+    if (dataUrl && typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        const res = await fetch(dataUrl);
+        const blob = await res.blob();
+        const file = new File([blob], `hoa-don-${data.titleCode || 'orderqr'}.png`, {
+          type: 'image/png',
+        });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: `Hóa đơn ${data.titleCode}`,
+            text: `Hóa đơn điện tử từ ${data.storeName || 'OrderQR'} (${formatVnd(total)})`,
+            files: [file],
+          });
+          toast('Đã mở chia sẻ hóa đơn cho khách!', 'success');
+          return;
+        }
+        await navigator.share({
+          title: `Hóa đơn ${data.titleCode}`,
+          text,
+        });
+        toast('Đã mở chia sẻ hóa đơn cho khách!', 'success');
+        return;
+      } catch (err) {
+        if (err instanceof Error && /abort|cancel/i.test(err.message)) return;
+      }
+    }
+
+    // Fallback: lưu ảnh + chép nội dung để dán ngay vào Zalo/Messenger
+    if (dataUrl) {
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `hoa-don-${data.titleCode || 'orderqr'}.png`;
+      a.click();
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // ignore clipboard errors
+    }
+    toast('Đã lưu ảnh & sao chép nội dung hóa đơn — bạn dán gửi thẳng qua Zalo / Messenger cho khách!', 'info');
+  };
+
+  const handleCopyText = async () => {
+    try {
+      await navigator.clipboard.writeText(buildPlainTextReceipt());
+      setCopiedText(true);
+      toast('Đã sao chép nội dung hóa đơn!', 'success');
+      window.setTimeout(() => setCopiedText(false), 1800);
+    } catch {
+      toast('Không sao chép được tự động, hãy chọn "Lưu ảnh".', 'warning');
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/55 backdrop-blur-md">
       <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
@@ -196,8 +330,8 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
               <Printer className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-extrabold text-slate-900">In phiếu / Hóa đơn</h3>
-              <p className="text-[11px] text-slate-500">Chọn khổ giấy → bấm In → chọn bất kỳ máy in nào</p>
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900">Hóa đơn điện tử &amp; In phiếu</h3>
+              <p className="text-[11px] text-slate-500">Đã lưu lịch sử • Lưu ảnh hoặc gửi khách khi cần (không bắt buộc máy in)</p>
             </div>
           </div>
           <button
@@ -375,8 +509,12 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
             </div>
           </div>
 
-          {/* Live Preview */}
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-900 space-y-2 font-sans">
+          {/* Live Preview (white canvas for crisp PNG e-receipt export even in dark mode) */}
+          <div
+            ref={receiptCardRef}
+            style={{ backgroundColor: '#ffffff', color: '#0f172a' }}
+            className="rounded-2xl border border-dashed border-slate-300 p-4 text-xs space-y-2 font-sans shadow-xs"
+          >
             <div className="text-center border-b border-dashed border-slate-300 pb-2">
               <div className="font-extrabold text-sm">{data.storeName || 'OrderQR'}</div>
               <div className="font-bold text-[11px] uppercase tracking-wide text-slate-600 mt-0.5">
@@ -448,22 +586,50 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
           </div>
         </div>
 
-        {/* Sticky footer */}
-        <div className="shrink-0 flex gap-2 px-5 py-3.5 pb-[max(14px,env(safe-area-inset-bottom))] border-t border-slate-100 bg-slate-50/70">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            Đóng
-          </button>
-          <button
-            type="button"
-            onClick={() => void handlePrint()}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-amber-600 transition cursor-pointer"
-          >
-            <Printer className="h-4 w-4" /> In {isCupLabel ? 'tem dán ly' : isKitchen ? 'phiếu bếp' : 'hóa đơn'} ({paperSize})
-          </button>
+        {/* Sticky footer: Digital e-Receipt first, paper print ready whenever needed */}
+        <div className="shrink-0 space-y-2 px-5 py-3.5 pb-[max(14px,env(safe-area-inset-bottom))] border-t border-slate-100 bg-slate-50/70">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={exportingImg}
+              onClick={() => void handleSaveReceiptImage()}
+              className="h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-60 transition cursor-pointer"
+            >
+              <Download className="h-4 w-4" /> {exportingImg ? 'Đang tạo...' : 'Lưu ảnh hóa đơn'}
+            </button>
+            <button
+              type="button"
+              disabled={exportingImg}
+              onClick={() => void handleShareReceipt()}
+              className="h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 transition cursor-pointer"
+            >
+              <Share2 className="h-4 w-4" /> Gửi cho khách
+            </button>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopyText()}
+              className="h-9 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              {copiedText ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedText ? 'Đã chép' : 'Sao chép'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePrint()}
+              className="h-9 flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-[11px] font-bold text-white hover:bg-amber-600 transition cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5" /> In giấy ({paperSize})
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-[11px] font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
         </div>
       </div>
     </div>
