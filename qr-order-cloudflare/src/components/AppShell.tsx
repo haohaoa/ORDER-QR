@@ -131,19 +131,55 @@ export const AppShell: React.FC<AppShellProps> = ({
   const mainRef = useRef<HTMLElement | null>(null);
   const kickedRef = useRef(false);
 
+  const autoOutNoticeKey = `orderqr_auto_out_notice_${user.id}`;
+  const [autoOutNotice, setAutoOutNotice] = useState<string>(() => {
+    try {
+      return localStorage.getItem(`orderqr_auto_out_notice_${user.id}`) || '';
+    } catch {
+      return '';
+    }
+  });
+  const endingShiftRef = useRef(false);
+
   const isStaffOnly = !user.isSuperAdmin && !user.permissions.manageGeneral && !user.permissions.adminAccounts;
   const storeGps = user.storeGps;
   const gpsEnabled = Boolean(storeGps?.enabled);
 
-  const kickOutForGps = (reason: string) => {
-    if (kickedRef.current) return;
-    kickedRef.current = true;
-    if (onForceLogout) {
-      onForceLogout(reason);
-    } else {
-      toast(reason, 'warning');
-      onLogout();
+  useEffect(() => {
+    try {
+      setAutoOutNotice(localStorage.getItem(autoOutNoticeKey) || '');
+    } catch {
+      setAutoOutNotice('');
     }
+    endingShiftRef.current = false;
+  }, [autoOutNoticeKey]);
+
+  const endShiftWithNotice = async (reason: string, callCheckoutApi: boolean) => {
+    if (endingShiftRef.current) return;
+    endingShiftRef.current = true;
+    try {
+      localStorage.setItem(autoOutNoticeKey, reason);
+      localStorage.removeItem(`orderqr_out_since_${user.id}`);
+      localStorage.removeItem(`orderqr_last_in_${user.id}`);
+    } catch {
+      // ignore storage errors
+    }
+    setAutoOutNotice(reason);
+    setOutOfRangeInfo(null);
+
+    if (callCheckoutApi) {
+      const res = await apiRequest<{ user?: User }>('checkOutShift', {
+        note: 'Tự động kết thúc ca (tắt định vị GPS)',
+      });
+      if (res.ok && res.user && onUserUpdated) {
+        onUserUpdated(res.user);
+      } else if (onUserUpdated) {
+        onUserUpdated({ ...user, isOnShift: false, outOfRangeSince: '' });
+      }
+    } else if (onUserUpdated) {
+      onUserUpdated({ ...user, isOnShift: false, outOfRangeSince: '' });
+    }
+    toast(reason, 'warning');
   };
 
   const getCurrentCoords = (): Promise<{ ok: true; lat: number; lng: number; accuracy: number } | { ok: false; denied: boolean; message: string }> =>
@@ -217,7 +253,10 @@ export const AppShell: React.FC<AppShellProps> = ({
       if (loc.denied) {
         setGpsStatus('denied');
         setGpsError(loc.message);
-        kickOutForGps('Bạn đã tắt định vị GPS! Hệ thống đã tự động đưa bạn ra ngoài.');
+        await endShiftWithNotice(
+          'Ca làm đã tự động kết thúc do bạn tắt định vị GPS. Vui lòng bật lại vị trí và Check-in lại để tiếp tục nhận đơn & duyệt món.',
+          true
+        );
       }
       return;
     }
@@ -264,15 +303,23 @@ export const AppShell: React.FC<AppShellProps> = ({
         user?: User;
       }>('reportShiftLocation', { lat: loc.lat, lng: loc.lng });
       if (res.ok && res.autoCheckedOut) {
+        const noticeMsg =
+          'Ca làm trước đã tự động kết thúc do bạn rời khỏi quán quá 15 phút mà chưa tan ca. Vui lòng Check-in lại để tiếp tục nhận đơn & duyệt món.';
         try {
           localStorage.removeItem(outKey);
           localStorage.removeItem(lastInKey);
+          localStorage.setItem(autoOutNoticeKey, noticeMsg);
         } catch {
           // ignore
         }
+        setAutoOutNotice(noticeMsg);
         setOutOfRangeInfo(null);
-        if (res.user && onUserUpdated) onUserUpdated(res.user);
-        toast('Hệ thống đã tự động tan ca do bạn rời khỏi vị trí quán quá 15 phút!', 'warning');
+        if (res.user && onUserUpdated) {
+          onUserUpdated(res.user);
+        } else if (onUserUpdated) {
+          onUserUpdated({ ...user, isOnShift: false, outOfRangeSince: '' });
+        }
+        toast(noticeMsg, 'warning');
       } else {
         setOutOfRangeInfo({ distance: dist, radius, minutesOut: Math.max(15, Math.floor(elapsedMin)) });
       }
@@ -307,7 +354,10 @@ export const AppShell: React.FC<AppShellProps> = ({
     let permStatus: PermissionStatus | null = null;
     const onPermChange = () => {
       if (permStatus && permStatus.state === 'denied') {
-        kickOutForGps('Bạn đã tắt định vị GPS! Hệ thống đã tự động đưa bạn ra ngoài.');
+        void endShiftWithNotice(
+          'Ca làm đã tự động kết thúc do bạn tắt định vị GPS. Vui lòng bật lại vị trí và Check-in lại để tiếp tục nhận đơn & duyệt món.',
+          true
+        );
       }
     };
     if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
@@ -316,7 +366,10 @@ export const AppShell: React.FC<AppShellProps> = ({
         .then((ps) => {
           permStatus = ps;
           if (ps.state === 'denied') {
-            kickOutForGps('Bạn đã tắt định vị GPS! Hệ thống đã tự động đưa bạn ra ngoài.');
+            void endShiftWithNotice(
+              'Ca làm đã tự động kết thúc do bạn tắt định vị GPS. Vui lòng bật lại vị trí và Check-in lại để tiếp tục nhận đơn & duyệt món.',
+              true
+            );
             return;
           }
           ps.addEventListener('change', onPermChange);
@@ -375,9 +428,12 @@ export const AppShell: React.FC<AppShellProps> = ({
       return;
     }
     setGpsError('');
+    setAutoOutNotice('');
+    endingShiftRef.current = false;
     try {
       localStorage.setItem(`orderqr_last_in_${user.id}`, new Date().toISOString());
       localStorage.removeItem(`orderqr_out_since_${user.id}`);
+      localStorage.removeItem(autoOutNoticeKey);
     } catch {
       // ignore
     }
@@ -402,9 +458,11 @@ export const AppShell: React.FC<AppShellProps> = ({
     try {
       localStorage.removeItem(`orderqr_last_in_${user.id}`);
       localStorage.removeItem(`orderqr_out_since_${user.id}`);
+      localStorage.removeItem(autoOutNoticeKey);
     } catch {
       // ignore
     }
+    setAutoOutNotice('');
     if (res.user && onUserUpdated) onUserUpdated(res.user);
     const hrs = ((res.durationMinutes || 0) / 60).toFixed(1);
     toast(`Đã tan ca! Làm ${hrs} giờ • Tạm tính ${formatVnd(res.earnedAmount || 0)}`, 'success');
@@ -504,9 +562,19 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-600">
-                <span className="h-2 w-2 rounded-full bg-slate-400" />
-                Bạn đang ngoài ca làm việc
+              <div
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold ${
+                  autoOutNotice
+                    ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    autoOutNotice ? 'bg-rose-500' : 'bg-slate-400'
+                  }`}
+                />
+                {autoOutNotice ? 'Đã kết thúc ca' : 'Bạn đang ngoài ca làm việc'}
               </div>
               <h1 className="text-xl font-black text-slate-900">Xin chào, {user.fullName}</h1>
               <p className="text-xs leading-relaxed text-slate-500">
@@ -514,6 +582,15 @@ export const AppShell: React.FC<AppShellProps> = ({
                 Khi chưa vào ca, hệ thống sẽ ẩn toàn bộ đơn &amp; tắt thông báo cho bạn.
               </p>
             </div>
+
+            {autoOutNotice && (
+              <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-left text-xs text-amber-950">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                <div className="leading-relaxed">
+                  <b>Thông báo kết thúc ca:</b> {autoOutNotice}
+                </div>
+              </div>
+            )}
 
             {gpsEnabled ? (
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-left text-xs space-y-1.5">
@@ -550,7 +627,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               ) : (
                 <>
                   <LocateFixed className="h-4 w-4" />
-                  <span>Check-in vào ca ngay</span>
+                  <span>{autoOutNotice ? 'Check-in lại vào ca' : 'Check-in vào ca ngay'}</span>
                 </>
               )}
             </button>

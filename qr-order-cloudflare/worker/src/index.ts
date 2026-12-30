@@ -1888,10 +1888,17 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
         durationMinutes = Math.max(1, Math.round((outMs - inMs) / 60000));
         const rate = Math.max(0, Number(openRow.hourlyRate || user.hourlyRate || 0));
         earnedAmount = Math.round((durationMinutes / 60) * rate);
+        const rawNote = String(payload.note || '').trim();
+        const existingNote = String(openRow.note || '').trim();
+        const finalNote = rawNote
+          ? existingNote
+            ? `${existingNote} | ${rawNote}`
+            : rawNote
+          : existingNote;
         await env.DB.batch([
           env.DB.prepare(
-            'UPDATE AttendanceLogs SET checkOutAt = ?, durationMinutes = ?, hourlyRate = ?, earnedAmount = ?, updatedAt = ? WHERE id = ?'
-          ).bind(now, durationMinutes, rate, earnedAmount, now, String(openRow.id)),
+            'UPDATE AttendanceLogs SET checkOutAt = ?, durationMinutes = ?, hourlyRate = ?, earnedAmount = ?, note = ?, updatedAt = ? WHERE id = ?'
+          ).bind(now, durationMinutes, rate, earnedAmount, finalNote, now, String(openRow.id)),
           env.DB.prepare("UPDATE Users SET isOnShift = 0, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, user.id),
         ]);
       } else {
