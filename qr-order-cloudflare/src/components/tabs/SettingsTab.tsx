@@ -28,6 +28,7 @@ import { formatDateTime } from '../../utils/format';
 import {
   clearSavedPrinter,
   getSavedPrinterInfo,
+  scanBluetoothPrinter,
   setSavedPaperSize,
   setSavedPrinterInfo,
   type PrintPaperSize,
@@ -82,44 +83,39 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
     toast('Đã đặt lại cài đặt mặc định trên thiết bị này!', 'success');
   };
 
-  const handleFindBluetoothPrinter = async () => {
-    const nav = navigator as Navigator & {
-      bluetooth?: { requestDevice: (opts: { acceptAllDevices: boolean }) => Promise<{ name?: string; id?: string }> };
-    };
-    if (!nav.bluetooth?.requestDevice) {
+  const handleFindBluetoothPrinter = async (showAll = false) => {
+    setScanningBt(true);
+    const result = await scanBluetoothPrinter(showAll);
+    setScanningBt(false);
+
+    if (!result.ok || !result.info) {
+      if (!result.cancelled && result.error) {
+        toast(result.error, result.unsupported ? 'info' : 'warning');
+      }
+      return;
+    }
+
+    const info = result.info;
+    setSavedPrinterInfo(info);
+    setPrinterInfo(info);
+
+    if (info.isPrinterVerified === false) {
       toast(
-        'Trình duyệt này chưa hỗ trợ quét Bluetooth trên web (ví dụ Safari iPhone). Hãy bấm "Dùng Wi-Fi / USB / AirPrint" rồi chọn máy in trong hộp thoại In.',
-        'info'
+        `Đã chọn "${info.name}" nhưng thiết bị này KHÔNG giống máy in nhiệt. Vui lòng kiểm tra lại để tránh chọn nhầm tai nghe/loa/TV!`,
+        'warning'
       );
       return;
     }
-    setScanningBt(true);
-    try {
-      const dev = await nav.bluetooth.requestDevice({ acceptAllDevices: true });
-      const label = dev.name || dev.id || 'Máy in Bluetooth';
-      const info: SavedPrinterInfo = {
-        name: label,
-        type: 'bluetooth',
-        connectedAt: new Date().toISOString(),
-        deviceId: dev.id || undefined,
-      };
-      setSavedPrinterInfo(info);
-      setPrinterInfo(info);
-      if (!prefs.autoPrintKitchen) {
-        update({ autoPrintKitchen: true });
-      }
-      toast(
-        `Đã kết nối "${label}" & TỰ ĐỘNG BẬT in phiếu khi có món mới! (Hóa đơn chỉ in khi nhân viên bấm In)`,
-        'success'
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!/cancel/i.test(msg)) {
-        toast('Chưa kết nối được máy in Bluetooth. Bạn vẫn có thể chọn "Dùng Wi-Fi / USB / AirPrint".', 'warning');
-      }
-    } finally {
-      setScanningBt(false);
+
+    if (!prefs.autoPrintKitchen) {
+      update({ autoPrintKitchen: true });
     }
+    toast(
+      info.gattConnected
+        ? `Đã kết nối máy in "${info.name}" & tự bật in phiếu bếp! (Hóa đơn chỉ in khi bấm In)`
+        : `Đã nhận diện máy in "${info.name}" (chưa kết nối GATT trực tiếp). Hãy bấm Xem & In thử để kiểm tra!`,
+      info.gattConnected ? 'success' : 'info'
+    );
   };
 
   const handleUseSystemPrinter = () => {
@@ -418,6 +414,30 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
                     <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-extrabold text-emerald-900">
                       {printerInfo.type === 'bluetooth' ? 'Kết nối: Bluetooth' : 'Kết nối: Wi-Fi / USB / AirPrint'}
                     </span>
+                    {printerInfo.type === 'bluetooth' && (
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-extrabold ${
+                          printerInfo.isPrinterVerified === false
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-sky-100 text-sky-900'
+                        }`}
+                      >
+                        {printerInfo.isPrinterVerified === false
+                          ? '⚠ Không giống máy in'
+                          : '✓ Đúng loại máy in nhiệt'}
+                      </span>
+                    )}
+                    {printerInfo.type === 'bluetooth' && (
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-bold ${
+                          printerInfo.gattConnected
+                            ? 'bg-emerald-200/80 text-emerald-950'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        {printerInfo.gattConnected ? 'Tín hiệu GATT: Đã kết nối' : 'Chưa kết nối GATT'}
+                      </span>
+                    )}
                     {printerInfo.connectedAt && (
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">
                         Lúc: {formatDateTime(printerInfo.connectedAt)}
@@ -451,11 +471,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
             <button
               type="button"
               disabled={scanningBt}
-              onClick={() => void handleFindBluetoothPrinter()}
-              className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3 text-xs font-bold text-sky-700 hover:bg-sky-50 disabled:opacity-60 cursor-pointer"
+              onClick={() => void handleFindBluetoothPrinter(false)}
+              className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-sky-400 bg-sky-50 px-3 text-xs font-extrabold text-sky-900 hover:bg-sky-100 disabled:opacity-60 cursor-pointer"
             >
               <Bluetooth className="h-3.5 w-3.5" />
-              {scanningBt ? 'Đang quét...' : 'Tìm máy in Bluetooth'}
+              {scanningBt ? 'Đang quét...' : 'Tìm máy in Bluetooth (Lọc máy in)'}
+            </button>
+            <button
+              type="button"
+              disabled={scanningBt}
+              onClick={() => void handleFindBluetoothPrinter(true)}
+              className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+            >
+              Hiện tất cả thiết bị BT
             </button>
             <button
               type="button"

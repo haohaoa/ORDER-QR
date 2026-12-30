@@ -5,6 +5,7 @@ import {
   getSavedPaperSize,
   getSavedPrinterInfo,
   printReceipt,
+  scanBluetoothPrinter,
   setSavedPaperSize,
   setSavedPrinterInfo,
   type PrintDocType,
@@ -74,40 +75,39 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
   const discount = Number(data.discount || 0);
   const total = data.total !== undefined ? data.total : Math.max(0, subtotal - discount);
 
-  const handleFindBluetoothPrinter = async () => {
-    const nav = navigator as Navigator & {
-      bluetooth?: { requestDevice: (opts: { acceptAllDevices: boolean }) => Promise<{ name?: string; id?: string }> };
-    };
-    if (!nav.bluetooth?.requestDevice) {
-      toast('Thiết bị/trình duyệt này chưa hỗ trợ quét Bluetooth trên web. Hãy bấm nút In để chọn máy in Wi-Fi / AirPrint / USB hoặc Lưu PDF.', 'info');
+  const handleFindBluetoothPrinter = async (showAll = false) => {
+    setScanningBt(true);
+    const result = await scanBluetoothPrinter(showAll);
+    setScanningBt(false);
+
+    if (!result.ok || !result.info) {
+      if (!result.cancelled && result.error) {
+        toast(result.error, result.unsupported ? 'info' : 'warning');
+      }
       return;
     }
-    setScanningBt(true);
-    try {
-      const dev = await nav.bluetooth.requestDevice({ acceptAllDevices: true });
-      const label = dev.name || dev.id || 'Máy in Bluetooth';
-      const info: SavedPrinterInfo = {
-        name: label,
-        type: 'bluetooth',
-        connectedAt: new Date().toISOString(),
-        deviceId: dev.id || undefined,
-      };
-      setSavedPrinterInfo(info);
-      setPrinterInfo(info);
-      const prefs = getAppPrefs();
-      if (!prefs.autoPrintKitchen) {
-        saveAppPrefs({ ...prefs, autoPrintKitchen: true });
-      }
-      onPrinterChange?.(label);
-      toast(`Đã kết nối "${label}" & tự động bật in phiếu khi có món mới!`, 'success');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!/cancel/i.test(msg)) {
-        toast('Chưa kết nối được máy in Bluetooth. Bạn vẫn có thể chọn "Dùng máy in Wi-Fi / USB / AirPrint" hoặc Lưu PDF.', 'warning');
-      }
-    } finally {
-      setScanningBt(false);
+
+    const info = result.info;
+    setSavedPrinterInfo(info);
+    setPrinterInfo(info);
+    if (info.isPrinterVerified === false) {
+      toast(
+        `Thiết bị "${info.name}" không giống máy in nhiệt — hãy kiểm tra lại xem có chọn nhầm tai nghe/TV không!`,
+        'warning'
+      );
+      return;
     }
+    const prefs = getAppPrefs();
+    if (!prefs.autoPrintKitchen) {
+      saveAppPrefs({ ...prefs, autoPrintKitchen: true });
+    }
+    onPrinterChange?.(info.name);
+    toast(
+      info.gattConnected
+        ? `Đã kết nối máy in "${info.name}" & tự bật in phiếu bếp!`
+        : `Đã lưu máy in "${info.name}" — hãy bấm In thử để kiểm tra!`,
+      info.gattConnected ? 'success' : 'info'
+    );
   };
 
   const handleUseSystemPrinter = () => {
@@ -317,11 +317,19 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
               <button
                 type="button"
                 disabled={scanningBt}
-                onClick={() => void handleFindBluetoothPrinter()}
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-sky-700 hover:bg-sky-50 disabled:opacity-60 cursor-pointer"
+                onClick={() => void handleFindBluetoothPrinter(false)}
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-400 bg-sky-50 px-2.5 py-1.5 text-[11px] font-extrabold text-sky-900 hover:bg-sky-100 disabled:opacity-60 cursor-pointer"
               >
                 <Bluetooth className="h-3.5 w-3.5" />
                 {scanningBt ? 'Đang tìm...' : 'Tìm máy in Bluetooth'}
+              </button>
+              <button
+                type="button"
+                disabled={scanningBt}
+                onClick={() => void handleFindBluetoothPrinter(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+              >
+                Hiện tất cả BT
               </button>
               {!printerName && (
                 <button

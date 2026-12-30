@@ -278,6 +278,135 @@ export interface SavedPrinterInfo {
   type: PrinterConnectionType;
   connectedAt: string;
   deviceId?: string;
+  isPrinterVerified?: boolean;
+  gattConnected?: boolean;
+}
+
+const THERMAL_PRINTER_SERVICES = [
+  '000018f0-0000-1000-8000-00805f9b34fb',
+  'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+  '0000ff00-0000-1000-8000-00805f9b34fb',
+  '0000ae00-0000-1000-8000-00805f9b34fb',
+];
+
+const PRINTER_NAME_PREFIXES = [
+  'XP-',
+  'Xprinter',
+  'RP',
+  'RPP',
+  'MTP',
+  'PT-',
+  'POS',
+  'BTP',
+  'Printer',
+  'Thermal',
+  'Gprinter',
+  'GP-',
+  'Zywell',
+  'Hoin',
+  'Epson',
+  'TM-',
+  'Star',
+  'Bixolon',
+  'Sunmi',
+  'InnerPrinter',
+  'BlueTooth Printer',
+];
+
+const PRINTER_NAME_REGEX = /printer|print|xprinter|xp-|rp[p0-9]|mtp-|pt-|pos[-_ ]?\d*|btp|gprinter|gp-|zywell|hoin|epson|tm-|bixolon|sunmi|thermal|kpos|nyear|58mm|80mm|label|tem/i;
+
+export function isLikelyThermalPrinter(name: string): boolean {
+  return PRINTER_NAME_REGEX.test(String(name || '').trim());
+}
+
+export interface BluetoothScanResult {
+  ok: boolean;
+  cancelled?: boolean;
+  unsupported?: boolean;
+  info?: SavedPrinterInfo;
+  error?: string;
+}
+
+interface WebBtDevice {
+  id?: string;
+  name?: string;
+  gatt?: {
+    connected?: boolean;
+    connect: () => Promise<{ connected?: boolean }>;
+  };
+}
+
+export async function scanBluetoothPrinter(showAllDevices = false): Promise<BluetoothScanResult> {
+  const nav = navigator as Navigator & {
+    bluetooth?: {
+      requestDevice: (opts: {
+        filters?: Array<{ services?: string[]; namePrefix?: string }>;
+        acceptAllDevices?: boolean;
+        optionalServices?: string[];
+      }) => Promise<WebBtDevice>;
+    };
+  };
+
+  if (!nav.bluetooth?.requestDevice) {
+    return {
+      ok: false,
+      unsupported: true,
+      error:
+        'Trình duyệt này không hỗ trợ quét Bluetooth trên web (iPhone Safari/Chrome iOS/Firefox). Dùng Chrome trên Android/máy tính, hoặc Bluefy trên iPhone.',
+    };
+  }
+
+  try {
+    const dev = showAllDevices
+      ? await nav.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: THERMAL_PRINTER_SERVICES,
+        })
+      : await nav.bluetooth.requestDevice({
+          filters: [
+            ...THERMAL_PRINTER_SERVICES.map((s) => ({ services: [s] })),
+            ...PRINTER_NAME_PREFIXES.map((p) => ({ namePrefix: p })),
+          ],
+          optionalServices: THERMAL_PRINTER_SERVICES,
+        });
+
+    const name = (dev.name || '').trim() || dev.id || 'Thiết bị Bluetooth';
+    const likelyPrinter = !showAllDevices || isLikelyThermalPrinter(name);
+
+    let gattConnected = false;
+    if (dev.gatt?.connect) {
+      try {
+        const server = await dev.gatt.connect();
+        gattConnected = Boolean(server?.connected ?? dev.gatt.connected ?? true);
+      } catch {
+        gattConnected = false;
+      }
+    }
+
+    return {
+      ok: true,
+      info: {
+        name,
+        type: 'bluetooth',
+        connectedAt: new Date().toISOString(),
+        deviceId: dev.id || undefined,
+        isPrinterVerified: likelyPrinter,
+        gattConnected,
+      },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (/cancel|abort/i.test(msg)) {
+      return { ok: false, cancelled: true };
+    }
+    return {
+      ok: false,
+      error: showAllDevices
+        ? 'Chưa ghép nối được thiết bị Bluetooth. Hãy kiểm tra nguồn máy in và quyền Bluetooth.'
+        : 'Không thấy máy in nào khớp chuẩn nhiệt xung quanh. Bạn có thể bấm "Hiện tất cả thiết bị Bluetooth" để tìm thủ công.',
+    };
+  }
 }
 
 function notifyPrinterChanged(): void {
@@ -299,6 +428,8 @@ export function getSavedPrinterInfo(): SavedPrinterInfo | null {
           type: parsed.type === 'bluetooth' ? 'bluetooth' : 'system',
           connectedAt: parsed.connectedAt || '',
           deviceId: parsed.deviceId || undefined,
+          isPrinterVerified: parsed.isPrinterVerified,
+          gattConnected: parsed.gattConnected,
         };
       }
     }
@@ -323,6 +454,8 @@ export function setSavedPrinterInfo(info: SavedPrinterInfo): void {
       type: info.type,
       connectedAt: info.connectedAt || new Date().toISOString(),
       deviceId: info.deviceId || undefined,
+      isPrinterVerified: info.isPrinterVerified,
+      gattConnected: info.gattConnected,
     };
     if (clean.name) {
       localStorage.setItem(PRINTER_NAME_KEY, clean.name);
