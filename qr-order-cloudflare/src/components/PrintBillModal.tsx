@@ -124,7 +124,7 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
       saveAppPrefs({ ...prefs, autoPrintKitchen: true });
     }
     onPrinterChange?.(label);
-    toast(`Đã kết nối & tự động bật in phiếu khi có món mới! (Hóa đơn chỉ in khi bấm In)`, 'success');
+    toast('Đã ghi nhớ máy in hệ thống sau khi bạn xác nhận (có thể đổi tên trong Cài đặt).', 'success');
   };
 
   const handleDisconnectPrinter = () => {
@@ -327,10 +327,11 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
                 <button
                   type="button"
                   onClick={handleUseSystemPrinter}
+                  title="Chỉ bấm sau khi bạn đã bấm In và thấy máy in thật hiện ra trong hộp thoại hệ thống"
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   <Wifi className="h-3.5 w-3.5" />
-                  Dùng Wi-Fi / USB / AirPrint
+                  Xác nhận đã thấy máy in khi in thử
                 </button>
               )}
             </div>

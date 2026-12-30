@@ -123,23 +123,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
   };
 
   const handleUseSystemPrinter = () => {
-    const label = 'Máy in hệ thống (Wi-Fi / USB / AirPrint)';
-    const info: SavedPrinterInfo = {
-      name: label,
-      type: 'system',
-      connectedAt: new Date().toISOString(),
-    };
-    setSavedPrinterInfo(info);
-    setPrinterInfo(info);
-    if (!prefs.autoPrintKitchen) {
-      update({ autoPrintKitchen: true });
+    // Không giả báo "Đã kết nối" vì trình duyệt web không thể tự dò/kiểm tra máy in Wi-Fi/USB/AirPrint.
+    // Thay vào đó mở ngay màn hình Xem & In thử để người dùng kiểm tra hộp thoại In thật của thiết bị.
+    setSavedPaperSize(prefs.kitchenPaperSize);
+    setTestModalOpen(true);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      toast(
+        'Thiết bị đang ngoại tuyến (không có Wi-Fi/mạng). Nếu dùng cáp USB bạn vẫn có thể bấm In để kiểm tra hộp thoại In hệ thống.',
+        'warning'
+      );
+    } else {
+      toast(
+        'Trình duyệt không tự dò được máy in Wi-Fi / USB / AirPrint. Hãy bấm "In" để kiểm tra xem thiết bị có thấy máy in thật không, sau đó mới xác nhận lưu.',
+        'info'
+      );
     }
-    setDraftPrinterName(label);
-    setEditingPrinterName(true);
-    toast(
-      'Đã kết nối máy in & TỰ ĐỘNG BẬT in phiếu khi có món mới! Bạn có thể đổi tên cho dễ nhớ.',
-      'success'
-    );
   };
 
   const handleSavePrinterName = () => {
@@ -465,7 +463,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
               className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               <Wifi className="h-3.5 w-3.5" />
-              Dùng máy in Wi-Fi / USB / AirPrint
+              Kiểm tra máy in Wi-Fi / USB / AirPrint
             </button>
           </div>
         </div>
