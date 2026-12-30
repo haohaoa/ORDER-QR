@@ -251,27 +251,31 @@ export const AppShell: React.FC<AppShellProps> = ({
     const loc = await getCurrentCoords();
     if (!loc.ok) {
       if (loc.denied) {
+        // Trên iPhone Safari / PWA, khi vừa thoát app vào lại có thể tạm báo PERMISSION_DENIED.
+        // Tuyệt đối KHÔNG tự gọi checkOutShift kết thúc ca ngay — chỉ tạm khóa màn hình yêu cầu kiểm tra lại GPS.
         setGpsStatus('denied');
         setGpsError(loc.message);
-        await endShiftWithNotice(
-          'Ca làm đã tự động kết thúc do bạn tắt định vị GPS. Vui lòng bật lại vị trí và Check-in lại để tiếp tục nhận đơn & duyệt món.',
-          true
-        );
       }
       return;
     }
     setGpsStatus('ok');
     setGpsError('');
 
+    // Bỏ qua sai số GPS thô (Wi-Fi/cột sóng trong nhà > 150m) để tránh báo nhầm nhân viên rời quán khi vẫn đứng đúng chỗ!
+    if (loc.accuracy > 150) {
+      return;
+    }
+
     // Tự đối chiếu tọa độ ngay trên FE (0 request lên server khi nhân viên vẫn ở trong quán!)
     const dist = Math.round(haversineMeters(loc.lat, loc.lng, storeGps.lat, storeGps.lng));
+    const effectiveDist = Math.max(0, dist - Math.min(loc.accuracy, 100));
     const radius = storeGps.radius || 150;
     const outKey = `orderqr_out_since_${user.id}`;
     const lastInKey = `orderqr_last_in_${user.id}`;
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
 
-    if (dist <= radius) {
+    if (effectiveDist <= radius) {
       try {
         localStorage.setItem(lastInKey, nowIso);
         localStorage.removeItem(outKey);
@@ -353,11 +357,15 @@ export const AppShell: React.FC<AppShellProps> = ({
 
     let permStatus: PermissionStatus | null = null;
     const onPermChange = () => {
-      if (permStatus && permStatus.state === 'denied') {
-        void endShiftWithNotice(
-          'Ca làm đã tự động kết thúc do bạn tắt định vị GPS. Vui lòng bật lại vị trí và Check-in lại để tiếp tục nhận đơn & duyệt món.',
-          true
-        );
+      if (!permStatus) return;
+      if (permStatus.state === 'denied') {
+        // Chỉ tạm khóa màn hình yêu cầu kiểm tra lại GPS, KHÔNG tự động kết thúc ca khi trình duyệt iOS chớp quyền
+        setGpsStatus('denied');
+        setGpsError('Trình duyệt đang chặn quyền Vị trí. Vui lòng bật lại GPS rồi bấm "Đã bật GPS — Kiểm tra lại".');
+      } else if (permStatus.state === 'granted') {
+        setGpsStatus('ok');
+        setGpsError('');
+        void checkShiftLocation();
       }
     };
     if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
@@ -365,35 +373,31 @@ export const AppShell: React.FC<AppShellProps> = ({
         .query({ name: 'geolocation' as PermissionName })
         .then((ps) => {
           permStatus = ps;
-          if (ps.state === 'denied') {
-            void endShiftWithNotice(
-              'Ca làm đã tự động kết thúc do bạn tắt định vị GPS. Vui lòng bật lại vị trí và Check-in lại để tiếp tục nhận đơn & duyệt món.',
-              true
-            );
-            return;
-          }
           ps.addEventListener('change', onPermChange);
         })
         .catch(() => null);
     }
 
-    // Kiểm tra NGAY khi vừa mở lại app nếu nhân viên đang trong ca (fix lỗi vào lại sau >15p không tự out)
-    void checkShiftLocation();
+    // Chờ nhẹ 600ms khi vừa mở lại app trên iOS để hệ thống kịp khôi phục tín hiệu GPS
+    const initTimer = window.setTimeout(() => {
+      void checkShiftLocation();
+    }, 600);
 
     const id = window.setInterval(() => {
       void checkShiftLocation();
     }, 60_000);
     const onVis = () => {
       if (document.visibilityState === 'visible') {
-        void checkShiftLocation();
+        window.setTimeout(() => void checkShiftLocation(), 600);
       }
     };
     const onFocus = () => {
-      void checkShiftLocation();
+      window.setTimeout(() => void checkShiftLocation(), 600);
     };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('focus', onFocus);
     return () => {
+      window.clearTimeout(initTimer);
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('focus', onFocus);
