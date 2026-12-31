@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   CalendarPlus,
@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   Store,
   Trash2,
   Unlock,
@@ -51,6 +52,8 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
   const [stores, setStores] = useState<StoreItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filterMode, setFilterMode] = useState<'all' | 'active' | 'expiring' | 'locked'>('all');
 
   // Form tạo quán mới
   const [name, setName] = useState('');
@@ -222,7 +225,31 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
 
   const activeCount = stores.filter((s) => s.status === 'active').length;
   const lockedCount = stores.filter((s) => s.status !== 'active').length;
+  const expiringCount = stores.filter((s) => {
+    if (s.status !== 'active' || !s.expiresAt) return false;
+    const ms = new Date(s.expiresAt).getTime() - Date.now();
+    return ms >= 0 && ms <= 14 * 86400000;
+  }).length;
   const totalOrders = stores.reduce((sum, s) => sum + (s.counts?.orders || 0), 0);
+
+  const visibleStores = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return stores.filter((s) => {
+      const expMs = s.expiresAt ? new Date(s.expiresAt).getTime() : NaN;
+      const isExp = Number.isFinite(expMs) && expMs < Date.now();
+      const isSoon = Number.isFinite(expMs) && expMs >= Date.now() && expMs - Date.now() <= 14 * 86400000;
+      if (filterMode === 'active' && (s.status !== 'active' || isExp)) return false;
+      if (filterMode === 'expiring' && (!isSoon || s.status !== 'active')) return false;
+      if (filterMode === 'locked' && s.status === 'active' && !isExp) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.slug.toLowerCase().includes(q) ||
+        String(s.ownerName || '').toLowerCase().includes(q) ||
+        String(s.ownerPhone || '').toLowerCase().includes(q)
+      );
+    });
+  }, [stores, search, filterMode]);
 
   return (
     <div className="space-y-5 max-w-6xl">
@@ -271,9 +298,44 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
         </div>
       </div>
 
+      {/* Search & Filter Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white p-3">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Tìm tên quán, mã QR, chủ quán, SĐT..."
+            className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs font-medium text-slate-900 focus:bg-white focus:border-amber-400 focus:outline-none"
+          />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { id: 'all', label: `Tất cả (${stores.length})` },
+            { id: 'active', label: `Hoạt động (${activeCount})` },
+            { id: 'expiring', label: `Sắp hết hạn (${expiringCount})` },
+            { id: 'locked', label: `Khóa / Hết hạn (${lockedCount})` },
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilterMode(f.id as typeof filterMode)}
+              className={`h-8 rounded-full px-3 text-[11px] font-bold transition-[color,background-color] cursor-pointer ${
+                filterMode === f.id
+                  ? 'bg-slate-900 text-amber-400'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Store cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {stores.map((st) => {
+        {visibleStores.map((st) => {
           const isCurrent = (activeStoreId || 'store_default') === st.id;
           const isExpired = Boolean(st.expiresAt && new Date(st.expiresAt).getTime() < Date.now());
           const isDefault = st.id === 'store_default';

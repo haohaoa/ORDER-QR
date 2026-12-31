@@ -7,6 +7,7 @@ import { AppShell } from './components/AppShell';
 import { AuthView } from './components/AuthView';
 import { BrandSplash } from './components/BrandSplash';
 import { GuestOrderView } from './components/GuestOrderView';
+import { SuperAdminShell } from './components/SuperAdminShell';
 import { SuperDashboardView } from './components/SuperDashboardView';
 import { SuperStorePicker } from './components/SuperStorePicker';
 import { TabSkeleton } from './components/TabSkeleton';
@@ -738,6 +739,52 @@ const MainApp: React.FC = () => {
   const needsPushSetup =
     !pushGateDismissed &&
     !(isPushSupported() && typeof Notification !== 'undefined' && Notification.permission === 'granted');
+
+  const showSuperConsole = Boolean(
+    user.isSuperAdmin &&
+      (showSuperOverview || activeTab === 'stores' || activeTab === 'quota' || (!superStoreId && activeTab === 'settings'))
+  );
+
+  if (showSuperConsole) {
+    return (
+      <>
+        {needsPushSetup && (
+          <PushSetupGate
+            user={user}
+            vapidPublicKey={vapidPublicKey}
+            onConfigured={() => setPushGateDismissed(true)}
+            onLogout={handleLogout}
+          />
+        )}
+        <SuperAdminShell
+          user={user}
+          activeTab={activeTab}
+          onSelectTab={(tab) => handleSelectTab(tab)}
+          onLogout={handleLogout}
+        >
+          {showSuperOverview ? (
+            <SuperDashboardView
+              onSelectStore={(st) => handleEnterStore(st, false)}
+              onGoStores={() => handleSelectTab('stores')}
+              onGoQuota={() => handleSelectTab('quota')}
+            />
+          ) : activeTab === 'stores' ? (
+            <StoresTab
+              activeStoreId={superStoreId || user.storeId || 'store_default'}
+              onEnterStore={handleEnterStore}
+            />
+          ) : activeTab === 'quota' ? (
+            <QuotaTab />
+          ) : (
+            <SettingsTab
+              storeName="OrderQR Admin"
+              userName={user.fullName}
+            />
+          )}
+        </SuperAdminShell>
+      </>
+    );
+  }
 
   return (
     <>
