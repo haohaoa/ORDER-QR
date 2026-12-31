@@ -862,32 +862,53 @@ export const PayrollTab: React.FC<PayrollTabProps> = ({ user }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {logs.map((l) => (
-                  <tr key={l.id}>
-                    <td className="px-4 py-3">
-                      <div className="font-bold text-slate-900">{l.fullName || 'Nhân viên'}</div>
-                      <div className="text-[10px] text-slate-400">{l.email}</div>
-                    </td>
-                    <td className="px-3 py-3 whitespace-nowrap text-slate-700">
-                      {formatDateTime(l.checkInAt)}
-                    </td>
-                    <td className="px-3 py-3 whitespace-nowrap">
-                      {l.checkOutAt ? (
-                        <span className="text-slate-700">{formatDateTime(l.checkOutAt)}</span>
-                      ) : (
-                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                          Đang làm
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3 text-right whitespace-nowrap font-semibold text-slate-700">
-                      {l.durationMinutes > 0 ? `${(l.durationMinutes / 60).toFixed(1)}h` : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap font-extrabold text-amber-700">
-                      {l.earnedAmount > 0 ? formatVnd(l.earnedAmount) : '—'}
-                    </td>
-                  </tr>
-                ))}
+                {logs.map((l) => {
+                  const isManualOut = /\[NHẬP TAY/i.test(String(l.note || ''));
+                  return (
+                    <tr key={l.id} className={isManualOut ? 'bg-amber-50/70' : ''}>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-slate-900">{l.fullName || 'Nhân viên'}</span>
+                          {isManualOut && (
+                            <span className="rounded-md border border-rose-300 bg-rose-100 px-1.5 py-0.5 text-[10px] font-extrabold text-rose-800">
+                              ⚠ Nhập tay giờ tan ca
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-400">{l.email}</div>
+                        {l.note && (
+                          <div
+                            className={`mt-1 text-[10px] leading-snug ${
+                              isManualOut ? 'font-bold text-rose-700' : 'text-slate-500'
+                            }`}
+                          >
+                            {l.note}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap text-slate-700">
+                        {formatDateTime(l.checkInAt)}
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        {l.checkOutAt ? (
+                          <span className={isManualOut ? 'font-bold text-rose-800' : 'text-slate-700'}>
+                            {formatDateTime(l.checkOutAt)}
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Đang làm
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap font-semibold text-slate-700 tabular-nums">
+                        {l.durationMinutes > 0 ? `${(l.durationMinutes / 60).toFixed(1)}h` : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap font-extrabold text-amber-700 tabular-nums">
+                        {l.earnedAmount > 0 ? formatVnd(l.earnedAmount) : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
                 {logs.length === 0 && (
                   <tr>
                     <td colSpan={5} className="px-4 py-8 text-center text-slate-400">

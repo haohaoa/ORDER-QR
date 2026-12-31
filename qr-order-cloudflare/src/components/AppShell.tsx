@@ -115,6 +115,12 @@ export const AppShell: React.FC<AppShellProps> = ({
     radius: number;
     minutesOut: number;
   } | null>(null);
+  const [manualOutTime, setManualOutTime] = useState<string>(() => {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  });
+  const [manualOutReason, setManualOutReason] = useState<string>('');
+  const [manualOutBusy, setManualOutBusy] = useState<boolean>(false);
   const [connectedPrinter, setConnectedPrinter] = useState<SavedPrinterInfo | null>(() => getSavedPrinterInfo());
   const { theme, toggleTheme } = useTheme();
 
@@ -286,12 +292,18 @@ export const AppShell: React.FC<AppShellProps> = ({
       return;
     }
 
-    // Đang ngoài phạm vi quán -> đếm thời gian ngay trên máy, KHÔNG spam server mỗi phút
+    // Đang ở ngoài phạm vi quán -> HIỆN NGAY khung nhập giờ tan ca + lý do (KHÔNG tự ý chốt sai giờ!).
+    // Nếu nhân viên chỉ chạy ra ngoài có việc gấp rồi quay lại quán, vòng lặp 30s (hoặc mở lại app)
+    // sẽ tự động phát hiện đúng vị trí và ẩn khung cảnh báo này đi.
     let outSince = '';
     let lastIn = '';
     try {
       outSince = localStorage.getItem(outKey) || '';
       lastIn = localStorage.getItem(lastInKey) || '';
+      if (!outSince) {
+        localStorage.setItem(outKey, nowIso);
+        outSince = nowIso;
+      }
     } catch {
       // ignore
     }
@@ -300,48 +312,66 @@ export const AppShell: React.FC<AppShellProps> = ({
     const refMs = new Date(refIso).getTime();
     const elapsedMin = Number.isFinite(refMs) ? (nowMs - refMs) / 60000 : 0;
 
-    if (elapsedMin >= 15) {
-      // Đủ 15 phút ngoài quán -> lúc này MỚI gọi BE 1 lần để chốt tự động tan ca & báo chủ quán
-      const res = await apiRequest<{
-        autoCheckedOut?: boolean;
-        user?: User;
-      }>('reportShiftLocation', { lat: loc.lat, lng: loc.lng });
-      if (res.ok && res.autoCheckedOut) {
-        const noticeMsg =
-          'Ca làm trước đã tự động kết thúc do bạn rời khỏi quán quá 15 phút mà chưa tan ca. Vui lòng Check-in lại để tiếp tục nhận đơn & duyệt món.';
-        try {
-          localStorage.removeItem(outKey);
-          localStorage.removeItem(lastInKey);
-          localStorage.setItem(autoOutNoticeKey, noticeMsg);
-        } catch {
-          // ignore
+    setOutOfRangeInfo((prev) => {
+      if (!prev) {
+        const d = lastIn ? new Date(lastIn) : new Date(nowMs);
+        if (Number.isFinite(d.getTime())) {
+          setManualOutTime(
+            `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+          );
         }
-        setAutoOutNotice(noticeMsg);
-        setOutOfRangeInfo(null);
-        if (res.user && onUserUpdated) {
-          onUserUpdated(res.user);
-        } else if (onUserUpdated) {
-          onUserUpdated({ ...user, isOnShift: false, outOfRangeSince: '' });
-        }
-        toast(noticeMsg, 'warning');
-      } else {
-        setOutOfRangeInfo({ distance: dist, radius, minutesOut: Math.max(15, Math.floor(elapsedMin)) });
       }
+      return {
+        distance: dist,
+        radius,
+        minutesOut: Math.max(0, Math.floor(elapsedMin)),
+      };
+    });
+  };
+
+  const handleManualOutSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const reason = manualOutReason.trim();
+    if (!reason) {
+      toast('Vui lòng nhập hoặc chọn lý do quên tan ca.', 'warning');
       return;
     }
-
-    if (!outSince) {
-      try {
-        localStorage.setItem(outKey, nowIso);
-      } catch {
-        // ignore
-      }
+    const [hh, mm] = manualOutTime.split(':').map((n) => Number(n));
+    if (!Number.isFinite(hh) || !Number.isFinite(mm)) {
+      toast('Vui lòng chọn giờ tan ca hợp lệ.', 'warning');
+      return;
     }
-    setOutOfRangeInfo({
-      distance: dist,
-      radius,
-      minutesOut: Math.max(0, Math.floor(elapsedMin)),
+    const now = new Date();
+    const target = new Date(now);
+    target.setHours(hh, mm, 0, 0);
+    // Nếu chọn giờ lớn hơn giờ hiện tại (ví dụ ca đêm qua ngày mới), lùi về hôm qua
+    if (target.getTime() > now.getTime()) {
+      target.setDate(target.getDate() - 1);
+    }
+    setManualOutBusy(true);
+    const res = await apiRequest<{ user?: User; durationMinutes?: number; earnedAmount?: number }>('checkOutShift', {
+      isManualOut: true,
+      manualCheckOutAt: target.toISOString(),
+      manualReason: reason,
     });
+    setManualOutBusy(false);
+    if (!res.ok) {
+      toast(res.error || 'Không thể lưu giờ tan ca nhập tay', 'error');
+      return;
+    }
+    try {
+      localStorage.removeItem(`orderqr_last_in_${user.id}`);
+      localStorage.removeItem(`orderqr_out_since_${user.id}`);
+      localStorage.removeItem(autoOutNoticeKey);
+    } catch {
+      // ignore
+    }
+    setOutOfRangeInfo(null);
+    setManualOutReason('');
+    setAutoOutNotice('');
+    if (res.user && onUserUpdated) onUserUpdated(res.user);
+    const hrs = ((res.durationMinutes || 0) / 60).toFixed(1);
+    toast(`Đã gửi giờ tan ca nhập tay (${manualOutTime} • ${hrs}h). Chủ quán sẽ xem ghi chú lý do!`, 'success');
   };
 
   useEffect(() => {
@@ -383,9 +413,10 @@ export const AppShell: React.FC<AppShellProps> = ({
       void checkShiftLocation();
     }, 600);
 
+    // Tự kiểm tra vị trí mỗi 30 giây — khi nhân viên quay lại đúng vị trí quán thì cảnh báo tự mất ngay!
     const id = window.setInterval(() => {
       void checkShiftLocation();
-    }, 60_000);
+    }, 30_000);
     const onVis = () => {
       if (document.visibilityState === 'visible') {
         window.setTimeout(() => void checkShiftLocation(), 600);
@@ -647,6 +678,77 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50">
+      {/* Khung cảnh báo khi nhân viên đang ở NGOÀI PHẠM VI QUÁN:
+          Bắt nhập giờ tan ca thực tế + lý do để chủ quán nắm rõ (tự biến mất khi quay lại đúng vị trí quán!) */}
+      {isStaffOnly && user.isOnShift && gpsEnabled && outOfRangeInfo && gpsStatus !== 'denied' && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
+          <form
+            onSubmit={(e) => void handleManualOutSubmit(e)}
+            className="w-full max-w-sm rounded-3xl bg-white p-5 sm:p-6 shadow-2xl border border-amber-200 space-y-4"
+          >
+            <div className="text-center space-y-1.5">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                <MapPin className="h-6 w-6" />
+              </div>
+              <h2 className="text-base sm:text-lg font-black text-slate-900">
+                Bạn đang ở ngoài vị trí quán
+              </h2>
+              <p className="text-[11px] leading-relaxed text-slate-600">
+                Hiện cách quán khoảng <b>{outOfRangeInfo.distance}m</b> (bán kính cho phép{' '}
+                <b>{outOfRangeInfo.radius}m</b>). Nếu bạn <b>chỉ ra ngoài có việc gấp</b>, khi quay lại quán
+                khung này sẽ <b>tự động tắt</b>. Nếu đã về mà quên tan ca, vui lòng nhập giờ &amp; lý do:
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Giờ tan ca thực tế
+                </label>
+                <input
+                  type="time"
+                  required
+                  value={manualOutTime}
+                  onChange={(e) => setManualOutTime(e.target.value)}
+                  className="w-full h-11 rounded-xl border border-slate-300 bg-white px-3 text-base font-extrabold text-slate-900 tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Lý do quên tan ca
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  value={manualOutReason}
+                  onChange={(e) => setManualOutReason(e.target.value)}
+                  placeholder="Nhập lý do để chủ quán kiểm tra..."
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="submit"
+                disabled={manualOutBusy}
+                className="w-full h-11 rounded-xl bg-rose-600 text-xs font-extrabold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer shadow-xs"
+              >
+                {manualOutBusy ? 'Đang lưu...' : 'Xác nhận tan ca (gửi lý do)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void checkShiftLocation()}
+                className="w-full h-10 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Tôi đã về quán — Kiểm tra lại vị trí
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Khóa màn hình nếu nhân viên đã vào ca nhưng tắt Vị trí (GPS) khi quán đang bật chấm công GPS */}
       {isStaffOnly && user.isOnShift && gpsEnabled && (gpsStatus === 'denied' || gpsStatus === 'unsupported') && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4">

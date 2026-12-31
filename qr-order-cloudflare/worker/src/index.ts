@@ -903,9 +903,11 @@ async function broadcastWebPush(
 async function performAutoCheckOut(
   env: Env,
   userRow: JsonObj,
-  reasonNote = 'Tự động tan ca (rời khỏi vị trí quán quá 15 phút)'
-): Promise<{ durationMinutes: number; earnedAmount: number }> {
+  reasonNote = 'Tự động kết thúc ca (rời khỏi vị trí quán quá 15 phút)',
+  effectiveOutIso?: string
+): Promise<{ durationMinutes: number; earnedAmount: number; checkOutAt: string }> {
   const now = nowIso();
+  const nowMs = new Date(now).getTime();
   const userId = String(userRow.id);
   const storeId = String(userRow.storeId || DEFAULT_STORE_ID);
   const fullName = String(userRow.fullName || 'Nhân viên');
@@ -917,18 +919,26 @@ async function performAutoCheckOut(
     .first<JsonObj>();
   let durationMinutes = 0;
   let earnedAmount = 0;
+  let resolvedOutIso = now;
   if (openRow) {
     const inMs = new Date(String(openRow.checkInAt)).getTime();
-    const outMs = new Date(now).getTime();
-    // Trừ đi 15 phút sau khi đã rời khỏi quán để tránh tính dư giờ đi về
+    // Chốt giờ tan ca tại thời điểm CUỐI CÙNG nhân viên còn ở quán / bắt đầu rời quán,
+    // KHÔNG lấy giờ khuya lúc người dùng mới nhớ mở lại app!
+    const candMs = effectiveOutIso ? new Date(effectiveOutIso).getTime() : NaN;
+    const outMs =
+      Number.isFinite(candMs) && candMs > inMs && candMs <= nowMs
+        ? candMs
+        : nowMs;
+    resolvedOutIso = new Date(outMs).toISOString();
     durationMinutes = Math.max(1, Math.round((outMs - inMs) / 60000));
     const rate = Math.max(0, Number(openRow.hourlyRate || userRow.hourlyRate || 0));
     earnedAmount = Math.round((durationMinutes / 60) * rate);
-    const mergedNote = [String(openRow.note || '').trim(), reasonNote].filter(Boolean).join(' • ');
+    const closedAtStr = resolvedOutIso !== now ? ` • chốt theo mốc rời quán` : '';
+    const mergedNote = [String(openRow.note || '').trim(), `${reasonNote}${closedAtStr}`].filter(Boolean).join(' • ');
     await env.DB.batch([
       env.DB.prepare(
         'UPDATE AttendanceLogs SET checkOutAt = ?, durationMinutes = ?, hourlyRate = ?, earnedAmount = ?, note = ?, updatedAt = ? WHERE id = ?'
-      ).bind(now, durationMinutes, rate, earnedAmount, mergedNote, now, String(openRow.id)),
+      ).bind(resolvedOutIso, durationMinutes, rate, earnedAmount, mergedNote, now, String(openRow.id)),
       env.DB.prepare("UPDATE Users SET isOnShift = 0, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, userId),
     ]);
   } else {
@@ -940,7 +950,7 @@ async function performAutoCheckOut(
     'SHIFT_AUTO_CHECKOUT',
     'user',
     userId,
-    `${fullName} tự động tan ca: ${reasonNote} (${durationMinutes} phút • ${formatVnd(earnedAmount)})`,
+    `${fullName} tự động kết thúc ca: ${reasonNote} (${durationMinutes} phút • ${formatVnd(earnedAmount)})`,
     '',
     storeId
   );
@@ -950,7 +960,7 @@ async function performAutoCheckOut(
     'issue',
     {
       title: `⚠️ Cảnh báo quên tan ca • ${fullName}`,
-      body: `${fullName} đã rời khỏi vị trí quán quá 15 phút. Hệ thống đã tự động tan ca (${durationMinutes} phút).`,
+      body: `${fullName} đã rời khỏi vị trí quán quá 15 phút. Hệ thống đã tự động kết thúc ca (${durationMinutes} phút).`,
       tag: `autocheckout-${userId}`,
       url: `${appBase}/?tab=payroll`,
     },
@@ -958,7 +968,7 @@ async function performAutoCheckOut(
     storeId,
     true
   ).catch(() => null);
-  return { durationMinutes, earnedAmount };
+  return { durationMinutes, earnedAmount, checkOutAt: resolvedOutIso };
 }
 
 async function sendOrderPushNotification(env: Env, order: JsonObj, kind: 'new_order' | 'step', storeId = DEFAULT_STORE_ID): Promise<void> {
@@ -1877,28 +1887,47 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
 
     case 'checkOutShift': {
       const now = nowIso();
+      const nowMs = new Date(now).getTime();
+      const isManualOut = Boolean(payload.isManualOut);
+      const manualReason = String(payload.manualReason || '').trim();
+      const manualCheckOutAtRaw = String(payload.manualCheckOutAt || '').trim();
       const openRow = await env.DB.prepare(
         "SELECT * FROM AttendanceLogs WHERE userId = ? AND storeId = ? AND (checkOutAt IS NULL OR checkOutAt = '') ORDER BY checkInAt DESC LIMIT 1"
       ).bind(user.id, user.storeId).first<JsonObj>();
       let durationMinutes = 0;
       let earnedAmount = 0;
+      let finalOutIso = now;
       if (openRow) {
         const inMs = new Date(String(openRow.checkInAt)).getTime();
-        const outMs = new Date(now).getTime();
+        let outMs = nowMs;
+        if (isManualOut && manualCheckOutAtRaw) {
+          const parsedManual = new Date(manualCheckOutAtRaw).getTime();
+          if (Number.isFinite(parsedManual) && parsedManual > inMs && parsedManual <= nowMs) {
+            outMs = parsedManual;
+          }
+        }
+        finalOutIso = new Date(outMs).toISOString();
         durationMinutes = Math.max(1, Math.round((outMs - inMs) / 60000));
         const rate = Math.max(0, Number(openRow.hourlyRate || user.hourlyRate || 0));
         earnedAmount = Math.round((durationMinutes / 60) * rate);
+
         const rawNote = String(payload.note || '').trim();
+        const manualTimeLabel = isManualOut
+          ? new Date(outMs).toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+              timeZone: 'Asia/Ho_Chi_Minh',
+            })
+          : '';
+        const manualTag = isManualOut
+          ? `[NHẬP TAY • NGOÀI QUÁN] Giờ tan ca: ${manualTimeLabel} • Lý do: ${manualReason || 'Quên bấm tan ca'}`
+          : '';
         const existingNote = String(openRow.note || '').trim();
-        const finalNote = rawNote
-          ? existingNote
-            ? `${existingNote} | ${rawNote}`
-            : rawNote
-          : existingNote;
+        const finalNote = [existingNote, rawNote, manualTag].filter(Boolean).join(' | ');
         await env.DB.batch([
           env.DB.prepare(
             'UPDATE AttendanceLogs SET checkOutAt = ?, durationMinutes = ?, hourlyRate = ?, earnedAmount = ?, note = ?, updatedAt = ? WHERE id = ?'
-          ).bind(now, durationMinutes, rate, earnedAmount, finalNote, now, String(openRow.id)),
+          ).bind(finalOutIso, durationMinutes, rate, earnedAmount, finalNote, now, String(openRow.id)),
           env.DB.prepare("UPDATE Users SET isOnShift = 0, outOfRangeSince = '', updatedAt = ? WHERE id = ?").bind(now, user.id),
         ]);
       } else {
@@ -1907,15 +1936,39 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       await logAudit(
         env,
         user,
-        'SHIFT_CHECKOUT',
+        isManualOut ? 'SHIFT_MANUAL_CHECKOUT' : 'SHIFT_CHECKOUT',
         'user',
         user.id,
-        `${user.fullName} tan ca (${durationMinutes} phút • ${formatVnd(earnedAmount)})`,
+        isManualOut
+          ? `${user.fullName} tự nhập giờ tan ca ngoài quán (${durationMinutes} phút • ${formatVnd(earnedAmount)} • Lý do: ${manualReason || 'Quên bấm tan ca'})`
+          : `${user.fullName} tan ca (${durationMinutes} phút • ${formatVnd(earnedAmount)})`,
         '',
         user.storeId
       );
+      if (isManualOut) {
+        const appBase = env.PUBLIC_APP_URL ? env.PUBLIC_APP_URL.replace(/\/$/, '') : '';
+        await broadcastWebPush(
+          env,
+          'issue',
+          {
+            title: `⚠️ Nhân viên nhập tay giờ tan ca • ${user.fullName}`,
+            body: `Lý do: ${manualReason || 'Quên bấm tan ca'} (${durationMinutes} phút • ${formatVnd(earnedAmount)}). Bấm để kiểm tra.`,
+            tag: `manual-out-${user.id}`,
+            url: `${appBase}/?tab=payroll`,
+          },
+          undefined,
+          user.storeId,
+          true
+        ).catch(() => null);
+      }
       const refreshed = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(user.id).first<JsonObj>();
-      return { ok: true, user: refreshed ? await hydrateUser(env, refreshed) : user, durationMinutes, earnedAmount };
+      return {
+        ok: true,
+        user: refreshed ? await hydrateUser(env, refreshed) : user,
+        durationMinutes,
+        earnedAmount,
+        checkOutAt: finalOutIso,
+      };
     }
 
     case 'reportShiftLocation': {
@@ -1944,16 +1997,30 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
       const lastInRange = String(userRow?.lastInRangeAt || userRow?.lastCheckInAt || '').trim();
 
       // Mốc thời gian tính rời quán: ưu tiên outOfRangeSince (nếu đã ghi nhận rời quán trước đó);
-      // nếu người dùng đóng app trước khi đi về nên outOfRangeSince trống, thì kiểm tra lastInRangeAt:
-      // khi mở lại app mà đang ở ngoài quán + lần cuối thấy trong quán đã >= 15 phút -> tự tan ca ngay!
-      const refIso = outSince || lastInRange || now;
-      const elapsedMin = (Date.now() - new Date(refIso).getTime()) / 60000;
+      // nếu người dùng đóng app lúc 5h30 về nhà rồi khuya mới mở lại, lấy mốc cuối còn ở quán (từ FE hoặc DB)
+      // để CHỐT GIỜ TAN CA đúng lúc 5h30 chứ không tính dư tới khuya!
+      const clientOutSince = String(payload.outOfRangeSince || '').trim();
+      const clientLastIn = String(payload.lastInRangeAt || '').trim();
+      const nowMs = Date.now();
+      const validIso = (s: string) => {
+        if (!s) return '';
+        const ms = new Date(s).getTime();
+        return Number.isFinite(ms) && ms <= nowMs ? s : '';
+      };
+      const effectiveOutIso =
+        validIso(outSince) ||
+        validIso(clientOutSince) ||
+        validIso(clientLastIn) ||
+        validIso(lastInRange) ||
+        now;
+      const elapsedMin = (nowMs - new Date(effectiveOutIso).getTime()) / 60000;
 
       if (elapsedMin >= 15 && userRow) {
         const result = await performAutoCheckOut(
           env,
           userRow,
-          `Tự động tan ca (cách quán ${dist}m quá 15 phút)`
+          `Tự động kết thúc ca (cách quán ${dist}m quá 15 phút)`,
+          effectiveOutIso
         );
         const refreshed = await env.DB.prepare('SELECT * FROM Users WHERE id = ?').bind(user.id).first<JsonObj>();
         return {
@@ -1963,6 +2030,7 @@ async function handleApi(env: Env, ctx: ExecutionContext, action: string, payloa
           radius: gps.radius,
           minutesOut: Math.floor(elapsedMin),
           autoCheckedOut: true,
+          checkOutAt: result.checkOutAt,
           durationMinutes: result.durationMinutes,
           earnedAmount: result.earnedAmount,
           user: refreshed ? await hydrateUser(env, refreshed) : undefined,
@@ -2697,9 +2765,15 @@ export default {
         .all<JsonObj>()
         .catch(() => ({ results: [] as JsonObj[] }));
       for (const u of results) {
-        const outMs = new Date(String(u.outOfRangeSince)).getTime();
+        const outSinceStr = String(u.outOfRangeSince || '').trim();
+        const outMs = new Date(outSinceStr).getTime();
         if (Number.isFinite(outMs) && (Date.now() - outMs) / 60000 >= 15) {
-          await performAutoCheckOut(env, u, 'Tự động tan ca (rời khỏi quán >15 phút)').catch(() => null);
+          await performAutoCheckOut(
+            env,
+            u,
+            'Tự động kết thúc ca (rời khỏi quán >15 phút)',
+            outSinceStr
+          ).catch(() => null);
         }
       }
     }
