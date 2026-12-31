@@ -639,6 +639,7 @@ const MainApp: React.FC = () => {
 
     const handleSelectTab = (tab: AppTab) => {
       setActiveTab(tab);
+      if (tab === 'settings') return;
       // Nếu đã có dữ liệu trong bộ nhớ tạm -> hiển thị ngay, âm thầm làm mới nền (KHÔNG hiện skeleton gây giật!)
       void loadTab(tab, !hasCachedForTab(tab));
     };
@@ -724,7 +725,11 @@ const MainApp: React.FC = () => {
 
   const noPermissions = !hasAnyWritePermission(user.permissions);
   const isGlobalSystemTab =
-    activeTab === 'dashboard' || activeTab === 'stores' || activeTab === 'quota' || activeTab === 'notifications';
+    activeTab === 'dashboard' ||
+    activeTab === 'stores' ||
+    activeTab === 'quota' ||
+    activeTab === 'settings' ||
+    activeTab === 'notifications';
   const showSuperOverview = Boolean(user.isSuperAdmin && activeTab === 'dashboard' && !superStoreId);
   const needsStoreSelection = Boolean(user.isSuperAdmin && !isGlobalSystemTab && !superStoreId);
 
@@ -733,6 +738,7 @@ const MainApp: React.FC = () => {
       superStoreId &&
       activeTab !== 'stores' &&
       activeTab !== 'quota' &&
+      activeTab !== 'settings' &&
       activeTab !== 'notifications'
   );
 
@@ -759,7 +765,12 @@ const MainApp: React.FC = () => {
         <SuperAdminShell
           user={user}
           activeTab={activeTab}
-          onSelectTab={(tab) => handleSelectTab(tab)}
+          onSelectTab={(tab) => {
+            if (tab === 'dashboard' || tab === 'settings') {
+              handleClearSelectedStore();
+            }
+            handleSelectTab(tab);
+          }}
           onLogout={handleLogout}
         >
           {showSuperOverview ? (
