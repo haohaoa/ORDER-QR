@@ -106,7 +106,7 @@ export const QuotaTab: React.FC = () => {
   const estRemainingReq = usage ? Math.max(0, usage.requestsLimit - usage.requestsToday) : 0;
 
   return (
-    <div className="space-y-5 max-w-5xl">
+    <div className="space-y-5 w-full">
       {/* Top header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

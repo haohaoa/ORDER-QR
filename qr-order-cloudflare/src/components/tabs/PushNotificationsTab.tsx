@@ -106,7 +106,7 @@ export const PushNotificationsTab: React.FC<PushNotificationsTabProps> = ({
   };
 
   return (
-    <div className="space-y-4 max-w-3xl">
+    <div className="space-y-4 w-full">
       {/* Main action card */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex items-start justify-between gap-3">

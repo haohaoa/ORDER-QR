@@ -215,7 +215,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ storeName, userName })
   };
 
   return (
-    <div className="space-y-4 max-w-4xl">
+    <div className="space-y-4 w-full">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base sm:text-lg font-extrabold text-slate-900">Cài đặt &amp; Máy in trên thiết bị này</h2>

@@ -937,8 +937,9 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </header>
 
-        {/* Scrollable view body — chừa đủ khoảng trống đáy để thanh công cụ mobile không bao giờ đè lên nội dung cuối */}
+        {/* Scrollable view body — căn giữa đều trên màn hình máy tính, chừa đáy an toàn trên mobile */}
         <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 lg:p-6 pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-8 thin-scroll">
+          <div className="mx-auto w-full max-w-7xl">
           {isStaffOnly && user.isOnShift && (
             <div className="mb-3 space-y-2">
               <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs">
@@ -975,6 +976,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           )}
           {children}
+          </div>
         </main>
 
         {/* Mobile Bottom Navigation — z-20 để mọi modal/sheet z-50 luôn phủ lên trên cả thanh công cụ */}

@@ -153,8 +153,8 @@ export const SuperAdminShell: React.FC<SuperAdminShellProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 lg:px-7 py-4 sm:py-5 pb-[calc(92px+env(safe-area-inset-bottom))] lg:pb-8 thin-scroll">
-          <div className="mx-auto max-w-6xl">{children}</div>
+        <main className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 lg:px-6 py-4 sm:py-5 lg:py-6 pb-[calc(92px+env(safe-area-inset-bottom))] lg:pb-8 thin-scroll">
+          <div className="mx-auto w-full max-w-7xl">{children}</div>
         </main>
 
         {/* Mobile Bottom Nav — exact 4 clean multi-store tabs */}

@@ -252,7 +252,7 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
   }, [stores, search, filterMode]);
 
   return (
-    <div className="space-y-5 max-w-6xl">
+    <div className="space-y-5 w-full">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base sm:text-lg font-extrabold text-slate-900">Quản lý Quán (Multi-Tenant SaaS)</h2>
@@ -343,7 +343,7 @@ export const StoresTab: React.FC<StoresTabProps> = ({ activeStoreId, onEnterStor
           return (
             <div
               key={st.id}
-              className={`rounded-2xl border bg-white p-4 sm:p-5 shadow-xs space-y-3.5 ${
+              className={`h-full flex flex-col justify-between rounded-2xl border bg-white p-4 sm:p-5 shadow-xs space-y-3.5 ${
                 isCurrent ? 'border-amber-400 ring-2 ring-amber-100' : 'border-slate-200'
               }`}
             >

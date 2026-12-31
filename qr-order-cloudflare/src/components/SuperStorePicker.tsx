@@ -29,7 +29,7 @@ export const SuperStorePicker: React.FC<SuperStorePickerProps> = ({ onSelectStor
   }, []);
 
   return (
-    <div className="space-y-4 max-w-5xl">
+    <div className="space-y-4 w-full">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base sm:text-lg font-extrabold text-slate-900">Chọn quán để quản lý</h2>
